@@ -108,7 +108,51 @@ export default function VoiceTest() {
       }
 
       setReply(aiData.reply);
-      setLatency(Math.round(performance.now() - start));
+
+if (!("speechSynthesis" in window)) {
+  throw new Error("Speech synthesis is not supported.");
+}
+
+const synthesis = window.speechSynthesis;
+
+synthesis.cancel();
+
+const utterance = new SpeechSynthesisUtterance(
+  aiData.reply
+);
+
+const isHindi = /[\u0900-\u097F]/.test(aiData.reply);
+
+utterance.lang = isHindi ? "hi-IN" : "en-IN";
+utterance.rate = 1.0;
+utterance.pitch = 1.0;
+utterance.volume = 1.0;
+
+const voices = synthesis.getVoices();
+
+const preferredVoice =
+  voices.find(v => v.lang === utterance.lang) ||
+  voices.find(v =>
+    v.lang.startsWith(isHindi ? "hi" : "en")
+  );
+
+if (preferredVoice) {
+  utterance.voice = preferredVoice;
+}
+
+await new Promise((resolve, reject) => {
+  utterance.onstart = () => {
+    setLatency(Math.round(performance.now() - start));
+  };
+
+  utterance.onend = resolve;
+
+  utterance.onerror = (event) => {
+    reject(new Error("Voice playback failed: " + event.error));
+  };
+
+  synthesis.speak(utterance);
+});
 
     } catch (err) {
       setError(err.message || "Something went wrong.");
