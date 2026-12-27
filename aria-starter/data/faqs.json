@@ -1,0 +1,52 @@
+[
+  {
+    "id": "FAQ-001",
+    "question": "What are the shipping charges?",
+    "answer": "Shipping is free on orders of Rs. 499 and above. Orders below Rs. 499 have a shipping charge of Rs. 50."
+  },
+  {
+    "id": "FAQ-002",
+    "question": "How long does delivery take?",
+    "answer": "Delivery takes 3 to 5 business days."
+  },
+  {
+    "id": "FAQ-003",
+    "question": "Can I return my product?",
+    "answer": "Returns are accepted within 7 days of delivery, provided the product is unopened, unused and in its original packaging."
+  },
+  {
+    "id": "FAQ-004",
+    "question": "Can I return an opened product?",
+    "answer": "Unfortunately, opened or used products are not eligible for standard returns."
+  },
+  {
+    "id": "FAQ-005",
+    "question": "What if my product arrives damaged?",
+    "answer": "Damaged or defective products must be reported within 48 hours of delivery with photos for a replacement. Human assistance is required."
+  },
+  {
+    "id": "FAQ-006",
+    "question": "Can I cancel my order?",
+    "answer": "Orders can only be cancelled while they are in Processing."
+  },
+  {
+    "id": "FAQ-007",
+    "question": "Can I cancel a shipped order?",
+    "answer": "Shipped orders and orders out for delivery cannot be cancelled, but customers may refuse them at the door."
+  },
+  {
+    "id": "FAQ-008",
+    "question": "Is cash on delivery available?",
+    "answer": "Cash on delivery is available for orders up to Rs. 2500. Customers can pay using cash or UPI at the door."
+  },
+  {
+    "id": "FAQ-009",
+    "question": "Are there any discounts?",
+    "answer": "Only offers explicitly provided by the support manager may be communicated."
+  },
+  {
+    "id": "FAQ-010",
+    "question": "Can you recommend treatment for my skin condition?",
+    "answer": "Aria cannot provide medical advice and recommends consulting a doctor."
+  }
+]

@@ -3,9 +3,21 @@
 import { useState, useRef, useEffect } from "react";
 import styles from "./aria.module.css";
 
+// ==========================================
+// CONFIGURATION
+// ==========================================
+
 const SILENCE_DURATION = 700;
 const SPEECH_THRESHOLD = 0.018;
 const MAX_RECORDING_TIME = 20000;
+
+const BARGE_IN_THRESHOLD = 0.045;
+const BARGE_IN_DURATION = 200;
+const BARGE_IN_GRACE_PERIOD = 350;
+
+// ==========================================
+// MAIN COMPONENT
+// ==========================================
 
 export default function Home() {
   const [active, setActive] = useState(false);
@@ -27,10 +39,24 @@ export default function Home() {
   const bottomRef = useRef(null);
   const speechCancelRef = useRef(null);
 
+  const bargeFrameRef = useRef(null);
+  const interruptedRef = useRef(false);
+  const lastSpeechEndRef = useRef(null);
+
+  // ==========================================
+  // SESSION VALIDATION
+  // ==========================================
+
   function isCurrent(session) {
-    return activeRef.current &&
-      sessionRef.current === session;
+    return (
+      activeRef.current &&
+      sessionRef.current === session
+    );
   }
+
+  // ==========================================
+  // EFFECTS
+  // ==========================================
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({
@@ -47,8 +73,16 @@ export default function Home() {
     };
   }, []);
 
+  // ==========================================
+  // RESOURCE CLEANUP
+  // ==========================================
+
   function releaseResources() {
     cancelAnimationFrame(frameRef.current);
+    cancelAnimationFrame(bargeFrameRef.current);
+
+    frameRef.current = null;
+    bargeFrameRef.current = null;
 
     abortRef.current?.abort();
     abortRef.current = null;
@@ -62,6 +96,8 @@ export default function Home() {
 
     if (recorderRef.current) {
       recorderRef.current.onstop = null;
+      recorderRef.current.ondataavailable = null;
+      recorderRef.current.onerror = null;
 
       if (recorderRef.current.state !== "inactive") {
         recorderRef.current.stop();
@@ -69,7 +105,7 @@ export default function Home() {
     }
 
     streamRef.current?.getTracks().forEach(
-      track => track.stop()
+      (track) => track.stop()
     );
 
     if (
@@ -83,7 +119,14 @@ export default function Home() {
     contextRef.current = null;
     recorderRef.current = null;
     analyserRef.current = null;
+
+    interruptedRef.current = false;
+    lastSpeechEndRef.current = null;
   }
+
+  // ==========================================
+  // CONVERSATION MEMORY
+  // ==========================================
 
   function addMessage(role, content) {
     const message = {
@@ -103,22 +146,45 @@ export default function Home() {
     setMessages([...historyRef.current]);
   }
 
+  // ==========================================
+  // START CALL
+  // ==========================================
+
   async function startCall() {
     if (activeRef.current) return;
 
     const session = ++sessionRef.current;
 
     activeRef.current = true;
+
     setActive(true);
     setError("");
     setLatency(null);
     setMessages([]);
-    historyRef.current = [];
+    setLevel(0);
     setStatus("Connecting");
+
+    historyRef.current = [];
+    interruptedRef.current = false;
+    lastSpeechEndRef.current = null;
 
     try {
       if (!window.speechSynthesis) {
-        throw new Error("Speech synthesis is unavailable.");
+        throw new Error(
+          "Speech synthesis is unavailable."
+        );
+      }
+
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error(
+          "Microphone access is unavailable."
+        );
+      }
+
+      if (!window.MediaRecorder) {
+        throw new Error(
+          "Audio recording is not supported."
+        );
       }
 
       const stream =
@@ -131,16 +197,26 @@ export default function Home() {
         });
 
       if (!isCurrent(session)) {
-        stream.getTracks().forEach(track => track.stop());
+        stream.getTracks().forEach(
+          (track) => track.stop()
+        );
         return;
       }
 
       streamRef.current = stream;
 
       const AudioContextClass =
-        window.AudioContext || window.webkitAudioContext;
+        window.AudioContext ||
+        window.webkitAudioContext;
+
+      if (!AudioContextClass) {
+        throw new Error(
+          "Audio processing is not supported."
+        );
+      }
 
       const context = new AudioContextClass();
+
       contextRef.current = context;
 
       await context.resume();
@@ -151,9 +227,11 @@ export default function Home() {
         context.createMediaStreamSource(stream);
 
       const analyser = context.createAnalyser();
+
       analyser.fftSize = 1024;
 
       source.connect(analyser);
+
       analyserRef.current = analyser;
 
       const greeting =
@@ -166,14 +244,20 @@ export default function Home() {
       if (isCurrent(session)) {
         listen(session);
       }
-
     } catch (err) {
       if (!isCurrent(session)) return;
 
       endCall();
-      setError(err.message || "Unable to start call.");
+
+      setError(
+        err.message || "Unable to start call."
+      );
     }
   }
+
+  // ==========================================
+  // END CALL
+  // ==========================================
 
   function endCall() {
     activeRef.current = false;
@@ -186,6 +270,10 @@ export default function Home() {
     setStatus("Call ended");
   }
 
+  // ==========================================
+  // AUTOMATIC LISTENING AND SILENCE DETECTION
+  // ==========================================
+
   function listen(session) {
     if (!isCurrent(session)) return;
 
@@ -195,30 +283,50 @@ export default function Home() {
     const stream = streamRef.current;
     const analyser = analyserRef.current;
 
-    if (!stream || !analyser) return;
+    if (!stream || !analyser) {
+      endCall();
+      setError("Microphone connection was lost.");
+      return;
+    }
 
-    const recorder = new MediaRecorder(stream);
+    let recorder;
+
+    try {
+      recorder = new MediaRecorder(stream);
+    } catch (err) {
+      endCall();
+      setError("Unable to initialize recording.");
+      return;
+    }
+
     recorderRef.current = recorder;
 
     const chunks = [];
-    const samples = new Float32Array(analyser.fftSize);
+
+    const samples = new Float32Array(
+      analyser.fftSize
+    );
 
     let speechDetected = false;
     let speechFrames = 0;
     let lastSpeechTime = 0;
-    let startedAt = performance.now();
 
-    recorder.ondataavailable = event => {
+    const startedAt = performance.now();
+
+    recorder.ondataavailable = (event) => {
       if (event.data.size > 0) {
         chunks.push(event.data);
       }
     };
 
     recorder.onstop = async () => {
-      cancelAnimationFrame(frameRef.current);
-      setLevel(0);
-
       if (!isCurrent(session)) return;
+
+      cancelAnimationFrame(frameRef.current);
+
+      frameRef.current = null;
+
+      setLevel(0);
 
       if (!speechDetected) {
         listen(session);
@@ -228,6 +336,13 @@ export default function Home() {
       const audio = new Blob(chunks, {
         type: recorder.mimeType || "audio/webm",
       });
+
+      if (audio.size === 0) {
+        listen(session);
+        return;
+      }
+
+      lastSpeechEndRef.current = lastSpeechTime;
 
       await processAudio(audio, session);
     };
@@ -239,7 +354,13 @@ export default function Home() {
       }
     };
 
-    recorder.start(250);
+    try {
+      recorder.start(250);
+    } catch (err) {
+      endCall();
+      setError("Unable to start recording.");
+      return;
+    }
 
     function detectSilence() {
       if (!isCurrent(session)) return;
@@ -252,7 +373,10 @@ export default function Home() {
         sum += samples[i] * samples[i];
       }
 
-      const rms = Math.sqrt(sum / samples.length);
+      const rms = Math.sqrt(
+        sum / samples.length
+      );
+
       const now = performance.now();
 
       setLevel(Math.min(rms * 6, 1));
@@ -262,6 +386,9 @@ export default function Home() {
 
         if (speechFrames >= 3) {
           speechDetected = true;
+        }
+
+        if (speechDetected) {
           lastSpeechTime = now;
         }
       } else {
@@ -270,12 +397,15 @@ export default function Home() {
 
       const silenceReached =
         speechDetected &&
-        now - lastSpeechTime > SILENCE_DURATION;
+        now - lastSpeechTime >= SILENCE_DURATION;
 
       const recordingLimitReached =
-        now - startedAt > MAX_RECORDING_TIME;
+        now - startedAt >= MAX_RECORDING_TIME;
 
-      if (silenceReached || recordingLimitReached) {
+      if (
+        silenceReached ||
+        recordingLimitReached
+      ) {
         if (recorder.state === "recording") {
           recorder.stop();
         }
@@ -290,15 +420,27 @@ export default function Home() {
     detectSilence();
   }
 
+  // ==========================================
+  // SPEECH-TO-TEXT AND AI PROCESSING
+  // ==========================================
+
   async function processAudio(audio, session) {
     if (!isCurrent(session)) return;
 
     setStatus("Understanding");
     setError("");
 
-    const start = performance.now();
+    const start =
+      lastSpeechEndRef.current ||
+      performance.now();
+
     const controller = new AbortController();
+
     abortRef.current = controller;
+
+    const requestTimeout = setTimeout(() => {
+      controller.abort();
+    }, 30000);
 
     try {
       const formData = new FormData();
@@ -311,11 +453,18 @@ export default function Home() {
           : "recording.webm"
       );
 
-      const sttResponse = await fetch("/api/transcribe", {
-        method: "POST",
-        body: formData,
-        signal: controller.signal,
-      });
+      // --------------------------------------
+      // DEEPGRAM SPEECH RECOGNITION
+      // --------------------------------------
+
+      const sttResponse = await fetch(
+        "/api/transcribe",
+        {
+          method: "POST",
+          body: formData,
+          signal: controller.signal,
+        }
+      );
 
       const sttData = await sttResponse.json();
 
@@ -323,37 +472,51 @@ export default function Home() {
 
       if (!sttResponse.ok) {
         throw new Error(
-          sttData.error || "Transcription failed."
+          sttData.error ||
+          "Transcription failed."
         );
       }
 
-      const transcript = sttData.transcript?.trim();
+      const transcript =
+        sttData.transcript?.trim();
 
       if (!transcript) {
         listen(session);
         return;
       }
 
+      // Preserve previous conversation context.
+
       const previousHistory =
-        historyRef.current.slice(-12).map(item => ({
-          role: item.role,
-          content: item.content,
-        }));
+        historyRef.current
+          .slice(-12)
+          .map((item) => ({
+            role: item.role,
+            content: item.content,
+          }));
 
       addMessage("user", transcript);
+
       setStatus("Thinking");
 
-      const aiResponse = await fetch("/api/chat", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          message: transcript,
-          history: previousHistory,
-        }),
-        signal: controller.signal,
-      });
+      // --------------------------------------
+      // GROQ AI RESPONSE
+      // --------------------------------------
+
+      const aiResponse = await fetch(
+        "/api/chat",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            message: transcript,
+            history: previousHistory,
+          }),
+          signal: controller.signal,
+        }
+      );
 
       const aiData = await aiResponse.json();
 
@@ -365,29 +528,135 @@ export default function Home() {
         );
       }
 
+      if (
+        typeof aiData.reply !== "string" ||
+        !aiData.reply.trim()
+      ) {
+        throw new Error(
+          "Aria returned an empty response."
+        );
+      }
+
+      clearTimeout(requestTimeout);
+
       addMessage("assistant", aiData.reply);
 
-      await speak(aiData.reply, session, start);
+      // --------------------------------------
+      // TEXT-TO-SPEECH
+      // --------------------------------------
+
+      await speak(
+        aiData.reply,
+        session,
+        start
+      );
 
       if (isCurrent(session)) {
         listen(session);
       }
-
     } catch (err) {
       if (!isCurrent(session)) return;
 
-      if (err.name !== "AbortError") {
-        endCall();
-        setError(err.message || "Something went wrong.");
-      }
+      endCall();
+
+      setError(
+        err.name === "AbortError"
+          ? "The response timed out. Please start another call."
+          : err.message ||
+            "Something went wrong."
+      );
     } finally {
+      clearTimeout(requestTimeout);
+
       if (abortRef.current === controller) {
         abortRef.current = null;
       }
     }
   }
 
-  function speak(text, session, start = null) {
+  // ==========================================
+  // BARGE-IN / INTERRUPTION DETECTION
+  // ==========================================
+
+  function monitorInterruption(
+    session,
+    onInterrupt
+  ) {
+    const analyser = analyserRef.current;
+
+    if (!analyser) return;
+
+    cancelAnimationFrame(
+      bargeFrameRef.current
+    );
+
+    const samples = new Float32Array(
+      analyser.fftSize
+    );
+
+    let speechStartedAt = null;
+
+    const monitoringStartedAt =
+      performance.now();
+
+    function detect() {
+      if (!isCurrent(session)) return;
+
+      analyser.getFloatTimeDomainData(samples);
+
+      let sum = 0;
+
+      for (let i = 0; i < samples.length; i++) {
+        sum += samples[i] * samples[i];
+      }
+
+      const rms = Math.sqrt(
+        sum / samples.length
+      );
+
+      const now = performance.now();
+
+      if (
+        now - monitoringStartedAt >
+        BARGE_IN_GRACE_PERIOD
+      ) {
+        if (rms > BARGE_IN_THRESHOLD) {
+          if (speechStartedAt === null) {
+            speechStartedAt = now;
+          }
+
+          if (
+            now - speechStartedAt >=
+            BARGE_IN_DURATION
+          ) {
+            interruptedRef.current = true;
+
+            onInterrupt();
+
+            return;
+          }
+        } else {
+          speechStartedAt = null;
+        }
+      }
+
+      bargeFrameRef.current =
+        requestAnimationFrame(detect);
+    }
+
+    bargeFrameRef.current =
+      requestAnimationFrame(detect);
+  }
+
+  // ==========================================
+  // MULTILINGUAL TEXT-TO-SPEECH
+  // ==========================================
+
+  function speak(
+    text,
+    session,
+    start = null
+  ) {
     return new Promise((resolve, reject) => {
       if (!isCurrent(session)) {
         resolve();
@@ -396,103 +665,219 @@ export default function Home() {
 
       setStatus("Speaking");
 
-      const synthesis = window.speechSynthesis;
-      const utterance = new SpeechSynthesisUtterance(text);
+      interruptedRef.current = false;
 
-      const isHindi = /[\u0900-\u097F]/.test(text);
+      const synthesis =
+        window.speechSynthesis;
 
-      utterance.lang = isHindi ? "hi-IN" : "en-IN";
-      utterance.rate = 1;
-      utterance.pitch = 1;
-      utterance.volume = 1;
+      const utterance =
+        new SpeechSynthesisUtterance(text);
+
+      // Detect Hindi responses.
+
+      const isHindi =
+        /[\u0900-\u097F]/.test(text);
+
+      utterance.lang =
+        isHindi ? "hi-IN" : "en-IN";
+
+      utterance.rate = 1.0;
+      utterance.pitch = 1.0;
+      utterance.volume = 1.0;
 
       const voices = synthesis.getVoices();
 
       const voice =
-        voices.find(v => v.lang === utterance.lang) ||
-        voices.find(v =>
-          v.lang.startsWith(isHindi ? "hi" : "en")
+        voices.find(
+          (v) => v.lang === utterance.lang
+        ) ||
+        voices.find((v) =>
+          v.lang.startsWith(
+            isHindi ? "hi" : "en"
+          )
         );
 
       if (voice) {
         utterance.voice = voice;
       }
 
-      const finish = error => {
+      let finished = false;
+
+      function finish(error = null) {
+        if (finished) return;
+
+        finished = true;
+
         clearTimeout(timeout);
+
+        cancelAnimationFrame(
+          bargeFrameRef.current
+        );
+
+        bargeFrameRef.current = null;
+
         speechCancelRef.current = null;
 
-        if (error) reject(error);
-        else resolve();
-      };
+        if (error) {
+          reject(error);
+        } else {
+          resolve();
+        }
+      }
 
       const timeout = setTimeout(() => {
-        finish(new Error("Speech playback timed out."));
+        finish(
+          new Error(
+            "Speech playback timed out."
+          )
+        );
+
         synthesis.cancel();
       }, 45000);
 
-      speechCancelRef.current = () => finish();
-
-      utterance.onstart = () => {
-        if (start !== null && isCurrent(session)) {
-          setLatency(
-            Math.round(performance.now() - start)
-          );
-        }
+      speechCancelRef.current = () => {
+        finish();
       };
 
-      utterance.onend = () => finish();
+      utterance.onstart = () => {
+        if (
+          !isCurrent(session) ||
+          finished
+        ) {
+          return;
+        }
 
-      utterance.onerror = event => {
-        if (!isCurrent(session)) {
+        // Measure from the last detected
+        // customer speech to audio playback.
+
+        if (start !== null) {
+          setLatency(
+            Math.round(
+              performance.now() - start
+            )
+          );
+        }
+
+        // Monitor the microphone while
+        // Aria is speaking.
+
+        monitorInterruption(
+          session,
+          () => {
+            if (
+              finished ||
+              !isCurrent(session)
+            ) {
+              return;
+            }
+
+            console.log(
+              "Customer interrupted Aria"
+            );
+
+            setStatus("Interrupted");
+
+            finish();
+
+            synthesis.cancel();
+          }
+        );
+      };
+
+      utterance.onend = () => {
+        finish();
+      };
+
+      utterance.onerror = (event) => {
+        if (
+          finished ||
+          interruptedRef.current ||
+          !isCurrent(session)
+        ) {
           finish();
           return;
         }
 
         finish(
-          new Error("Voice playback failed: " + event.error)
+          new Error(
+            "Voice playback failed: " +
+              event.error
+          )
         );
       };
 
-      synthesis.speak(utterance);
+      try {
+        synthesis.speak(utterance);
+      } catch (err) {
+        finish(err);
+      }
     });
   }
 
+  // ==========================================
+  // USER INTERFACE
+  // ==========================================
+
   return (
     <main className={styles.main}>
+      {/* HEADER */}
+
       <header className={styles.header}>
         <div>
-          <div className={styles.brand}>AURA SKINCARE</div>
+          <div className={styles.brand}>
+            AURA SKINCARE
+          </div>
+
           <span className={styles.subtitle}>
             AI-powered customer experience
           </span>
         </div>
 
         <span className={styles.connection}>
-          {active ? "● Call active" : "● Standby"}
+          {active
+            ? "● Call active"
+            : "● Standby"}
         </span>
       </header>
 
+      {/* MAIN LAYOUT */}
+
       <section className={styles.layout}>
+        {/* CALL PANEL */}
+
         <div className={styles.callPanel}>
           <div className={styles.eyebrow}>
             YOUR PERSONAL SUPPORT ASSISTANT
           </div>
 
+          {/* ANIMATED VOICE ORB */}
+
           <div
             className={`${styles.orb} ${
-              active ? styles.orbActive : ""
+              active
+                ? styles.orbActive
+                : ""
             }`}
           >
             <div className={styles.wave}>
-              {[0.4, 0.7, 1, 0.7, 0.4].map((factor, i) => (
+              {[
+                0.4,
+                0.7,
+                1,
+                0.7,
+                0.4,
+              ].map((factor, i) => (
                 <span
                   key={i}
                   style={{
                     height: `${
                       status === "Listening"
-                        ? 12 + level * factor * 90
-                        : status === "Speaking"
+                        ? 12 +
+                          level *
+                            factor *
+                            90
+                        : status ===
+                          "Speaking"
                         ? 20 + factor * 35
                         : 12 + factor * 15
                     }px`,
@@ -505,18 +890,37 @@ export default function Home() {
           <h1>Meet Aria.</h1>
 
           <p className={styles.description}>
-            A little more human. A little more helpful.
+            A little more human. A little
+            more helpful.
           </p>
 
-          <div className={styles.status}>
-            <span className={active ? styles.dotActive : styles.dot} />
+          {/* CALL STATUS */}
+
+          <div
+            className={styles.status}
+            role="status"
+            aria-live="polite"
+          >
+            <span
+              className={
+                active
+                  ? styles.dotActive
+                  : styles.dot
+              }
+            />
+
             {status}
+
             {active ? "..." : ""}
           </div>
 
+          {/* CALL CONTROLS */}
+
           <div className={styles.buttons}>
             <button
-              className={styles.startButton}
+              className={
+                styles.startButton
+              }
               disabled={active}
               onClick={startCall}
             >
@@ -524,7 +928,9 @@ export default function Home() {
             </button>
 
             <button
-              className={styles.endButton}
+              className={
+                styles.endButton
+              }
               disabled={!active}
               onClick={endCall}
             >
@@ -532,82 +938,150 @@ export default function Home() {
             </button>
           </div>
 
+          {/* ERROR MESSAGE */}
+
           {error && (
-            <p className={styles.error}>{error}</p>
+            <p
+              className={styles.error}
+              role="alert"
+            >
+              {error}
+            </p>
           )}
+
+          {/* PERFORMANCE METRICS */}
 
           <div className={styles.metrics}>
             <div>
-              <small>Response latency</small>
+              <small>
+                Response latency
+              </small>
+
               <strong>
                 {latency === null
                   ? "—"
-                  : `${(latency / 1000).toFixed(2)}s`}
+                  : `${(
+                      latency / 1000
+                    ).toFixed(2)}s`}
               </strong>
             </div>
 
             <div>
-              <small>Conversation turns</small>
+              <small>
+                Conversation turns
+              </small>
+
               <strong>
-                {messages.filter(
-                  m => m.role === "user"
-                ).length}
+                {
+                  messages.filter(
+                    (m) =>
+                      m.role === "user"
+                  ).length
+                }
               </strong>
             </div>
           </div>
 
           <p className={styles.note}>
-            Microphone access is used during active calls.
+            Microphone access is used
+            during active calls.
+          </p>
+
+          <p className={styles.note}>
+            You can interrupt Aria while
+            she is speaking.
           </p>
         </div>
 
-        <div className={styles.transcriptPanel}>
-          <div className={styles.transcriptHeader}>
+        {/* LIVE TRANSCRIPT PANEL */}
+
+        <div
+          className={
+            styles.transcriptPanel
+          }
+        >
+          <div
+            className={
+              styles.transcriptHeader
+            }
+          >
             <div>
               <h2>Live conversation</h2>
-              <p>Real-time conversation transcript</p>
+
+              <p>
+                Real-time conversation
+                transcript
+              </p>
             </div>
-            <span>{messages.length} messages</span>
+
+            <span>
+              {messages.length} messages
+            </span>
           </div>
 
-          <div className={styles.transcript}>
+          <div
+            className={styles.transcript}
+          >
             {messages.length === 0 && (
-              <div className={styles.empty}>
-                Your conversation will appear here.
-                Start a call to speak with Aria.
+              <div
+                className={styles.empty}
+              >
+                Your conversation will
+                appear here. Start a call
+                to speak with Aria.
               </div>
             )}
 
-            {messages.map((message, index) => (
-              <div
-                key={index}
-                className={`${styles.message} ${
-                  message.role === "user"
-                    ? styles.userMessage
-                    : styles.ariaMessage
-                }`}
-              >
-                <div className={styles.messageMeta}>
-                  <strong>
-                    {message.role === "user"
-                      ? "You"
-                      : "Aria"}
-                  </strong>
-                  <span>{message.time}</span>
-                </div>
+            {messages.map(
+              (message, index) => (
+                <div
+                  key={index}
+                  className={`${
+                    styles.message
+                  } ${
+                    message.role ===
+                    "user"
+                      ? styles.userMessage
+                      : styles.ariaMessage
+                  }`}
+                >
+                  <div
+                    className={
+                      styles.messageMeta
+                    }
+                  >
+                    <strong>
+                      {message.role ===
+                      "user"
+                        ? "You"
+                        : "Aria"}
+                    </strong>
 
-                <p>{message.content}</p>
-              </div>
-            ))}
+                    <span>
+                      {message.time}
+                    </span>
+                  </div>
+
+                  <p>
+                    {message.content}
+                  </p>
+                </div>
+              )
+            )}
 
             <div ref={bottomRef} />
           </div>
         </div>
       </section>
 
+      {/* FOOTER */}
+
       <footer className={styles.footer}>
         ARIA · INTELLIGENT VOICE SUPPORT
-        <span>English · Hindi · Hinglish</span>
+
+        <span>
+          English · Hindi · Hinglish
+        </span>
       </footer>
     </main>
   );

@@ -1,0 +1,77 @@
+[
+  {
+    "orderId": "ORD-101",
+    "customerName": "Priya Sharma",
+    "phoneLast4": "4321",
+    "item": "Vitamin C Serum (30ml)",
+    "amount": 699,
+    "paymentMethod": "Prepaid",
+    "status": "Out for Delivery",
+    "courier": "BlueDart",
+    "trackingId": "BD-982103",
+    "notes": "Expected by 6 PM today."
+  },
+  {
+    "orderId": "ORD-102",
+    "customerName": "Rahul Verma",
+    "phoneLast4": "8890",
+    "item": "Hydrating Sunscreen SPF 50",
+    "amount": 499,
+    "paymentMethod": "Prepaid",
+    "status": "Delivered",
+    "courier": "Delhivery",
+    "trackingId": "DL-441029",
+    "deliveredDaysAgo": 14,
+    "notes": "Delivered 14 days ago."
+  },
+  {
+    "orderId": "ORD-103",
+    "customerName": "Ananya Patel",
+    "phoneLast4": "1177",
+    "item": "Green Tea Face Wash + Toner",
+    "amount": 850,
+    "paymentMethod": "COD",
+    "status": "Processing",
+    "courier": null,
+    "trackingId": null,
+    "notes": "Ordered 3 hours ago."
+  },
+  {
+    "orderId": "ORD-104",
+    "customerName": "Karan Mehta",
+    "phoneLast4": "5602",
+    "item": "Night Repair Cream",
+    "amount": 1250,
+    "paymentMethod": "Prepaid",
+    "status": "Delivered",
+    "courier": "BlueDart",
+    "trackingId": "BD-982377",
+    "deliveredDaysAgo": 3,
+    "notes": "Delivered 3 days ago."
+  },
+  {
+    "orderId": "ORD-105",
+    "customerName": "Sneha Iyer",
+    "phoneLast4": "7345",
+    "item": "Skincare Gift Box",
+    "amount": 2799,
+    "paymentMethod": "Prepaid",
+    "status": "Shipped",
+    "courier": "Delhivery",
+    "trackingId": "DL-441506",
+    "notes": "Expected in 2 days."
+  },
+  {
+    "orderId": "ORD-106",
+    "customerName": "Imran Khan",
+    "phoneLast4": "2468",
+    "item": "Rose Toner (glass bottle)",
+    "amount": 450,
+    "paymentMethod": "COD",
+    "status": "Delivered",
+    "courier": "BlueDart",
+    "trackingId": "BD-982410",
+    "deliveredDaysAgo": 1,
+    "notes": "Delivered yesterday."
+  }
+]

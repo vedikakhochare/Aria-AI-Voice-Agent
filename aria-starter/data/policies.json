@@ -1,0 +1,41 @@
+{
+  "brand": "Aura Skincare",
+  "shipping": {
+    "freeShippingMinimum": 499,
+    "shippingCharge": 50,
+    "deliveryTime": "3–5 business days"
+  },
+  "returns": {
+    "windowDays": 7,
+    "conditions": [
+      "Unopened",
+      "Unused",
+      "Original packaging"
+    ]
+  },
+  "damagedItems": {
+    "reportWithinHours": 48,
+    "photosRequired": true,
+    "resolution": "Replacement",
+    "humanEscalationRequired": true
+  },
+  "cancellation": {
+    "allowedStatuses": ["Processing"],
+    "refusalAtDoorAllowed": [
+      "Shipped",
+      "Out for Delivery"
+    ]
+  },
+  "cashOnDelivery": {
+    "maximumOrderValue": 2500,
+    "paymentMethods": ["Cash", "UPI"]
+  },
+  "discounts": {
+    "managerApprovalRequired": true,
+    "activeOffers": []
+  },
+  "healthAdvice": {
+    "medicalAdviceAllowed": false,
+    "recommendation": "Consult a doctor."
+  }
+}

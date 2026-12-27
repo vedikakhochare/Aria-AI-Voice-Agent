@@ -1,0 +1,28 @@
+[
+  {
+    "id": "PROD-001",
+    "name": "Vitamin C Serum",
+    "size": "30ml"
+  },
+  {
+    "id": "PROD-002",
+    "name": "Hydrating Sunscreen SPF 50"
+  },
+  {
+    "id": "PROD-003",
+    "name": "Green Tea Face Wash + Toner"
+  },
+  {
+    "id": "PROD-004",
+    "name": "Night Repair Cream"
+  },
+  {
+    "id": "PROD-005",
+    "name": "Skincare Gift Box"
+  },
+  {
+    "id": "PROD-006",
+    "name": "Rose Toner",
+    "packaging": "Glass bottle"
+  }
+]
