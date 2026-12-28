@@ -27,6 +27,19 @@ export default function Home() {
   const [error, setError] = useState("");
   const [level, setLevel] = useState(0);
 
+  // Order management states
+
+  const [toolEvents, setToolEvents] = useState([]);
+  const [verifiedOrder, setVerifiedOrder] = useState(null);
+  const [sessionRecord, setSessionRecord] = useState(null);
+  const [handoff, setHandoff] = useState(null);
+  const [demoOrders, setDemoOrders] = useState([]);
+  const [demoError, setDemoError] = useState("");
+  const [resetting, setResetting] = useState(false);
+
+  // Session and audio references
+
+  const serverSessionRef = useRef(null);
   const activeRef = useRef(false);
   const sessionRef = useRef(0);
   const streamRef = useRef(null);
@@ -66,6 +79,8 @@ export default function Home() {
   }, [messages]);
 
   useEffect(() => {
+    loadDemoOrders();
+
     return () => {
       activeRef.current = false;
       sessionRef.current++;
@@ -74,10 +89,103 @@ export default function Home() {
   }, []);
 
   // ==========================================
+  // DEMO ORDER MANAGEMENT
+  // ==========================================
+
+  async function loadDemoOrders() {
+    try {
+      const response = await fetch("/api/orders", {
+        cache: "no-store",
+      });
+
+      if (!response.ok) {
+        throw new Error(
+          "Unable to load demo orders."
+        );
+      }
+
+      const data = await response.json();
+
+      setDemoOrders(data.orders || []);
+      setDemoError("");
+
+    } catch (err) {
+      setDemoError(err.message);
+    }
+  }
+
+  async function resetDemo() {
+    if (activeRef.current || resetting) return;
+
+    setResetting(true);
+
+    try {
+      const response = await fetch("/api/reset", {
+        method: "POST",
+      });
+
+      if (!response.ok) {
+        throw new Error(
+          "Unable to reset demo data."
+        );
+      }
+
+      setToolEvents([]);
+      setVerifiedOrder(null);
+      setSessionRecord(null);
+      setHandoff(null);
+      setMessages([]);
+      setLatency(null);
+      setError("");
+      setStatus("Ready");
+
+      historyRef.current = [];
+      serverSessionRef.current = null;
+
+      await loadDemoOrders();
+
+    } catch (err) {
+      setDemoError(err.message);
+
+    } finally {
+      setResetting(false);
+    }
+  }
+
+  // ==========================================
+  // SERVER SESSION CLEANUP
+  // ==========================================
+
+  function closeServerSession() {
+    const sessionId = serverSessionRef.current;
+
+    serverSessionRef.current = null;
+
+    if (sessionId) {
+      fetch("/api/session", {
+        method: "DELETE",
+
+        headers: {
+          "Content-Type": "application/json",
+        },
+
+        body: JSON.stringify({
+          sessionId,
+        }),
+
+        keepalive: true,
+
+      }).catch(() => {});
+    }
+  }
+
+  // ==========================================
   // RESOURCE CLEANUP
   // ==========================================
 
   function releaseResources() {
+    closeServerSession();
+
     cancelAnimationFrame(frameRef.current);
     cancelAnimationFrame(bargeFrameRef.current);
 
@@ -99,7 +207,9 @@ export default function Home() {
       recorderRef.current.ondataavailable = null;
       recorderRef.current.onerror = null;
 
-      if (recorderRef.current.state !== "inactive") {
+      if (
+        recorderRef.current.state !== "inactive"
+      ) {
         recorderRef.current.stop();
       }
     }
@@ -132,9 +242,11 @@ export default function Home() {
     const message = {
       role,
       content,
+
       time: new Date().toLocaleTimeString([], {
         hour: "2-digit",
         minute: "2-digit",
+        second: "2-digit",
       }),
     };
 
@@ -151,7 +263,7 @@ export default function Home() {
   // ==========================================
 
   async function startCall() {
-    if (activeRef.current) return;
+    if (activeRef.current || resetting) return;
 
     const session = ++sessionRef.current;
 
@@ -164,7 +276,16 @@ export default function Home() {
     setLevel(0);
     setStatus("Connecting");
 
+    // Reset order management state.
+
+    setToolEvents([]);
+    setVerifiedOrder(null);
+    setSessionRecord(null);
+    setHandoff(null);
+
+    serverSessionRef.current = null;
     historyRef.current = [];
+
     interruptedRef.current = false;
     lastSpeechEndRef.current = null;
 
@@ -200,6 +321,7 @@ export default function Home() {
         stream.getTracks().forEach(
           (track) => track.stop()
         );
+
         return;
       }
 
@@ -226,7 +348,8 @@ export default function Home() {
       const source =
         context.createMediaStreamSource(stream);
 
-      const analyser = context.createAnalyser();
+      const analyser =
+        context.createAnalyser();
 
       analyser.fftSize = 1024;
 
@@ -244,6 +367,7 @@ export default function Home() {
       if (isCurrent(session)) {
         listen(session);
       }
+
     } catch (err) {
       if (!isCurrent(session)) return;
 
@@ -261,6 +385,7 @@ export default function Home() {
 
   function endCall() {
     activeRef.current = false;
+
     sessionRef.current++;
 
     releaseResources();
@@ -268,10 +393,21 @@ export default function Home() {
     setActive(false);
     setLevel(0);
     setStatus("Call ended");
+
+    setSessionRecord((previous) =>
+      previous
+        ? {
+            ...previous,
+            pendingCancellation: false,
+          }
+        : null
+    );
+
+    loadDemoOrders();
   }
 
   // ==========================================
-  // AUTOMATIC LISTENING AND SILENCE DETECTION
+  // AUTOMATIC LISTENING
   // ==========================================
 
   function listen(session) {
@@ -285,7 +421,11 @@ export default function Home() {
 
     if (!stream || !analyser) {
       endCall();
-      setError("Microphone connection was lost.");
+
+      setError(
+        "Microphone connection was lost."
+      );
+
       return;
     }
 
@@ -293,9 +433,14 @@ export default function Home() {
 
     try {
       recorder = new MediaRecorder(stream);
-    } catch (err) {
+
+    } catch {
       endCall();
-      setError("Unable to initialize recording.");
+
+      setError(
+        "Unable to initialize recording."
+      );
+
       return;
     }
 
@@ -334,7 +479,8 @@ export default function Home() {
       }
 
       const audio = new Blob(chunks, {
-        type: recorder.mimeType || "audio/webm",
+        type:
+          recorder.mimeType || "audio/webm",
       });
 
       if (audio.size === 0) {
@@ -342,7 +488,8 @@ export default function Home() {
         return;
       }
 
-      lastSpeechEndRef.current = lastSpeechTime;
+      lastSpeechEndRef.current =
+        lastSpeechTime;
 
       await processAudio(audio, session);
     };
@@ -350,17 +497,29 @@ export default function Home() {
     recorder.onerror = () => {
       if (isCurrent(session)) {
         endCall();
-        setError("Microphone recording failed.");
+
+        setError(
+          "Microphone recording failed."
+        );
       }
     };
 
     try {
       recorder.start(250);
-    } catch (err) {
+
+    } catch {
       endCall();
-      setError("Unable to start recording.");
+
+      setError(
+        "Unable to start recording."
+      );
+
       return;
     }
+
+    // ========================================
+    // SILENCE DETECTION
+    // ========================================
 
     function detectSilence() {
       if (!isCurrent(session)) return;
@@ -391,16 +550,19 @@ export default function Home() {
         if (speechDetected) {
           lastSpeechTime = now;
         }
+
       } else {
         speechFrames = 0;
       }
 
       const silenceReached =
         speechDetected &&
-        now - lastSpeechTime >= SILENCE_DURATION;
+        now - lastSpeechTime >=
+          SILENCE_DURATION;
 
       const recordingLimitReached =
-        now - startedAt >= MAX_RECORDING_TIME;
+        now - startedAt >=
+        MAX_RECORDING_TIME;
 
       if (
         silenceReached ||
@@ -421,6 +583,66 @@ export default function Home() {
   }
 
   // ==========================================
+  // PROCESS TOOL RESULTS
+  // ==========================================
+
+  function processToolResults(aiData) {
+    if (aiData.sessionId) {
+      serverSessionRef.current =
+        aiData.sessionId;
+    }
+
+    if (aiData.sessionRecord) {
+      setSessionRecord(
+        aiData.sessionRecord
+      );
+
+      if (
+        !aiData.sessionRecord.customerVerified
+      ) {
+        setVerifiedOrder(null);
+      }
+    }
+
+    const events =
+      Array.isArray(aiData.toolEvents)
+        ? aiData.toolEvents
+        : [];
+
+    setToolEvents((previous) => [
+      ...previous,
+      ...events,
+    ]);
+
+    for (const event of events) {
+      const result = event.result;
+
+      if (
+        result?.order &&
+        aiData.sessionRecord?.customerVerified &&
+        result.order.orderId ===
+          aiData.sessionRecord.orderId
+      ) {
+        setVerifiedOrder(result.order);
+      }
+
+      if (result?.handoff) {
+        setHandoff(result.handoff);
+      }
+    }
+
+    const orderCancelled = events.some(
+      (event) =>
+        event.result?.code ===
+        "ORDER_CANCELLED"
+    );
+
+    if (orderCancelled) {
+      loadDemoOrders();
+    }
+  }
+
+  // ==========================================
   // SPEECH-TO-TEXT AND AI PROCESSING
   // ==========================================
 
@@ -434,7 +656,8 @@ export default function Home() {
       lastSpeechEndRef.current ||
       performance.now();
 
-    const controller = new AbortController();
+    const controller =
+      new AbortController();
 
     abortRef.current = controller;
 
@@ -466,7 +689,8 @@ export default function Home() {
         }
       );
 
-      const sttData = await sttResponse.json();
+      const sttData =
+        await sttResponse.json();
 
       if (!isCurrent(session)) return;
 
@@ -480,7 +704,12 @@ export default function Home() {
       const transcript =
         sttData.transcript?.trim();
 
-      if (!transcript) {
+      // Reject empty or low-confidence speech.
+
+      if (
+        !transcript ||
+        sttData.accepted === false
+      ) {
         listen(session);
         return;
       }
@@ -500,32 +729,51 @@ export default function Home() {
       setStatus("Thinking");
 
       // --------------------------------------
-      // GROQ AI RESPONSE
+      // GROQ CHAT AND TOOL CALLING
       // --------------------------------------
 
       const aiResponse = await fetch(
         "/api/chat",
         {
           method: "POST",
+
           headers: {
             "Content-Type": "application/json",
           },
+
           body: JSON.stringify({
             message: transcript,
             history: previousHistory,
+
+            // Retain server session across turns.
+
+            sessionId:
+              serverSessionRef.current,
           }),
+
           signal: controller.signal,
         }
       );
 
-      const aiData = await aiResponse.json();
+      const aiData =
+        await aiResponse.json();
 
       if (!isCurrent(session)) return;
 
       if (!aiResponse.ok) {
         throw new Error(
-          aiData.error || "AI response failed."
+          aiData.error ||
+          "AI response failed."
         );
+      }
+
+      // Update actual backend action results.
+
+      processToolResults(aiData);
+
+      if (aiData.accepted === false) {
+        listen(session);
+        return;
       }
 
       if (
@@ -539,7 +787,10 @@ export default function Home() {
 
       clearTimeout(requestTimeout);
 
-      addMessage("assistant", aiData.reply);
+      addMessage(
+        "assistant",
+        aiData.reply
+      );
 
       // --------------------------------------
       // TEXT-TO-SPEECH
@@ -554,6 +805,7 @@ export default function Home() {
       if (isCurrent(session)) {
         listen(session);
       }
+
     } catch (err) {
       if (!isCurrent(session)) return;
 
@@ -565,6 +817,7 @@ export default function Home() {
           : err.message ||
             "Something went wrong."
       );
+
     } finally {
       clearTimeout(requestTimeout);
 
@@ -635,6 +888,7 @@ export default function Home() {
 
             return;
           }
+
         } else {
           speechStartedAt = null;
         }
@@ -673,7 +927,7 @@ export default function Home() {
       const utterance =
         new SpeechSynthesisUtterance(text);
 
-      // Detect Hindi responses.
+      // Detect Hindi and Hinglish.
 
       const isHindi =
         /[\u0900-\u097F]/.test(text);
@@ -733,6 +987,7 @@ export default function Home() {
         );
 
         synthesis.cancel();
+
       }, 45000);
 
       speechCancelRef.current = () => {
@@ -747,8 +1002,7 @@ export default function Home() {
           return;
         }
 
-        // Measure from the last detected
-        // customer speech to audio playback.
+        // Measure end-to-end response latency.
 
         if (start !== null) {
           setLatency(
@@ -758,8 +1012,7 @@ export default function Home() {
           );
         }
 
-        // Monitor the microphone while
-        // Aria is speaking.
+        // Allow customer interruptions.
 
         monitorInterruption(
           session,
@@ -770,10 +1023,6 @@ export default function Home() {
             ) {
               return;
             }
-
-            console.log(
-              "Customer interrupted Aria"
-            );
 
             setStatus("Interrupted");
 
@@ -808,10 +1057,37 @@ export default function Home() {
 
       try {
         synthesis.speak(utterance);
+
       } catch (err) {
         finish(err);
       }
     });
+  }
+
+  // ==========================================
+  // TOOL STATUS LABEL
+  // ==========================================
+
+  function getToolStatus(event) {
+    if (event.result?.confirmationRequired) {
+      return "Awaiting confirmation";
+    }
+
+    if (
+      event.result?.code === "ORDER_CANCELLED"
+    ) {
+      return "Order cancelled";
+    }
+
+    if (event.result?.handedOffToHuman) {
+      return "Handoff created";
+    }
+
+    if (event.success) {
+      return "Success";
+    }
+
+    return "Not completed";
   }
 
   // ==========================================
@@ -820,6 +1096,7 @@ export default function Home() {
 
   return (
     <main className={styles.main}>
+
       {/* HEADER */}
 
       <header className={styles.header}>
@@ -840,9 +1117,10 @@ export default function Home() {
         </span>
       </header>
 
-      {/* MAIN LAYOUT */}
+      {/* MAIN VOICE INTERFACE */}
 
       <section className={styles.layout}>
+
         {/* CALL PANEL */}
 
         <div className={styles.callPanel}>
@@ -860,30 +1138,22 @@ export default function Home() {
             }`}
           >
             <div className={styles.wave}>
-              {[
-                0.4,
-                0.7,
-                1,
-                0.7,
-                0.4,
-              ].map((factor, i) => (
-                <span
-                  key={i}
-                  style={{
-                    height: `${
-                      status === "Listening"
-                        ? 12 +
-                          level *
-                            factor *
-                            90
-                        : status ===
-                          "Speaking"
-                        ? 20 + factor * 35
-                        : 12 + factor * 15
-                    }px`,
-                  }}
-                />
-              ))}
+              {[0.4, 0.7, 1, 0.7, 0.4].map(
+                (factor, i) => (
+                  <span
+                    key={i}
+                    style={{
+                      height: `${
+                        status === "Listening"
+                          ? 12 + level * factor * 90
+                          : status === "Speaking"
+                          ? 20 + factor * 35
+                          : 12 + factor * 15
+                      }px`,
+                    }}
+                  />
+                )
+              )}
             </div>
           </div>
 
@@ -918,19 +1188,15 @@ export default function Home() {
 
           <div className={styles.buttons}>
             <button
-              className={
-                styles.startButton
-              }
-              disabled={active}
+              className={styles.startButton}
+              disabled={active || resetting}
               onClick={startCall}
             >
               Start Call
             </button>
 
             <button
-              className={
-                styles.endButton
-              }
+              className={styles.endButton}
               disabled={!active}
               onClick={endCall}
             >
@@ -953,9 +1219,7 @@ export default function Home() {
 
           <div className={styles.metrics}>
             <div>
-              <small>
-                Response latency
-              </small>
+              <small>Response latency</small>
 
               <strong>
                 {latency === null
@@ -967,15 +1231,12 @@ export default function Home() {
             </div>
 
             <div>
-              <small>
-                Conversation turns
-              </small>
+              <small>Conversation turns</small>
 
               <strong>
                 {
                   messages.filter(
-                    (m) =>
-                      m.role === "user"
+                    (m) => m.role === "user"
                   ).length
                 }
               </strong>
@@ -995,22 +1256,13 @@ export default function Home() {
 
         {/* LIVE TRANSCRIPT PANEL */}
 
-        <div
-          className={
-            styles.transcriptPanel
-          }
-        >
-          <div
-            className={
-              styles.transcriptHeader
-            }
-          >
+        <div className={styles.transcriptPanel}>
+          <div className={styles.transcriptHeader}>
             <div>
               <h2>Live conversation</h2>
 
               <p>
-                Real-time conversation
-                transcript
+                Real-time conversation transcript
               </p>
             </div>
 
@@ -1019,57 +1271,276 @@ export default function Home() {
             </span>
           </div>
 
-          <div
-            className={styles.transcript}
-          >
+          <div className={styles.transcript}>
             {messages.length === 0 && (
-              <div
-                className={styles.empty}
-              >
-                Your conversation will
-                appear here. Start a call
-                to speak with Aria.
+              <div className={styles.empty}>
+                Your conversation will appear
+                here. Start a call to speak
+                with Aria.
               </div>
             )}
 
-            {messages.map(
-              (message, index) => (
-                <div
-                  key={index}
-                  className={`${
-                    styles.message
-                  } ${
-                    message.role ===
-                    "user"
-                      ? styles.userMessage
-                      : styles.ariaMessage
-                  }`}
-                >
-                  <div
-                    className={
-                      styles.messageMeta
-                    }
-                  >
-                    <strong>
-                      {message.role ===
-                      "user"
-                        ? "You"
-                        : "Aria"}
-                    </strong>
+            {messages.map((message, index) => (
+              <div
+                key={index}
+                className={`${styles.message} ${
+                  message.role === "user"
+                    ? styles.userMessage
+                    : styles.ariaMessage
+                }`}
+              >
+                <div className={styles.messageMeta}>
+                  <strong>
+                    {message.role === "user"
+                      ? "You"
+                      : "Aria"}
+                  </strong>
 
-                    <span>
-                      {message.time}
-                    </span>
-                  </div>
-
-                  <p>
-                    {message.content}
-                  </p>
+                  <span>
+                    {message.time}
+                  </span>
                 </div>
-              )
-            )}
+
+                <p>{message.content}</p>
+              </div>
+            ))}
 
             <div ref={bottomRef} />
+          </div>
+        </div>
+      </section>
+
+      {/* =====================================
+          ORDER MANAGEMENT SECTION
+          ===================================== */}
+
+      <section className={styles.operations}>
+
+        {/* TOOL ACTIVITY */}
+
+        <div className={styles.operationCard}>
+          <h2>Tool activity</h2>
+
+          <p className={styles.operationHint}>
+            Actual backend actions performed
+            during this call.
+          </p>
+
+          {toolEvents.length === 0 && (
+            <p className={styles.operationHint}>
+              No tools executed yet.
+            </p>
+          )}
+
+          <div
+            className={styles.eventList}
+            aria-live="polite"
+          >
+            {toolEvents.map((event, index) => (
+              <div
+                className={styles.event}
+                key={index}
+              >
+                <strong>
+                  {event.tool}
+                </strong>
+
+                <span>
+                  {getToolStatus(event)}
+                </span>
+
+                <small>
+                  {event.timestamp
+                    ? new Date(
+                        event.timestamp
+                      ).toLocaleTimeString()
+                    : ""}
+
+                  {" · "}
+
+                  {event.code || ""}
+                </small>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* VERIFIED ORDER DETAILS */}
+
+        <div className={styles.operationCard}>
+          <h2>Verified order</h2>
+
+          {!verifiedOrder ? (
+            <p className={styles.operationHint}>
+              Verify an order to view customer
+              and order details.
+            </p>
+          ) : (
+            <dl className={styles.details}>
+              <dt>Order ID</dt>
+              <dd>{verifiedOrder.orderId}</dd>
+
+              <dt>Customer</dt>
+              <dd>{verifiedOrder.customerName}</dd>
+
+              <dt>Product</dt>
+              <dd>{verifiedOrder.item}</dd>
+
+              <dt>Amount</dt>
+              <dd>₹{verifiedOrder.amount}</dd>
+
+              <dt>Payment</dt>
+              <dd>{verifiedOrder.paymentMethod}</dd>
+
+              <dt>Status</dt>
+              <dd>
+                <strong>
+                  {verifiedOrder.status}
+                </strong>
+              </dd>
+
+              <dt>Courier</dt>
+              <dd>
+                {verifiedOrder.courier ||
+                  "Not assigned"}
+              </dd>
+
+              <dt>Tracking ID</dt>
+              <dd>
+                {verifiedOrder.trackingId ||
+                  "Not assigned"}
+              </dd>
+
+              <dt>Notes</dt>
+              <dd>
+                {verifiedOrder.notes || "—"}
+              </dd>
+            </dl>
+          )}
+
+          {active &&
+            sessionRecord?.pendingCancellation && (
+              <p className={styles.pending}>
+                Awaiting explicit cancellation
+                confirmation from the customer.
+              </p>
+            )}
+        </div>
+
+        {/* HUMAN HANDOFF */}
+
+        {handoff && (
+          <div className={styles.operationCard}>
+            <h2>Human support handoff</h2>
+
+            <p className={styles.operationHint}>
+              Simulation only — no live agent
+              is connected.
+            </p>
+
+            <dl className={styles.details}>
+              <dt>Handoff ID</dt>
+              <dd>{handoff.handoffId}</dd>
+
+              <dt>Customer</dt>
+              <dd>{handoff.customerName}</dd>
+
+              <dt>Order</dt>
+              <dd>
+                {handoff.orderId ||
+                  "Not verified"}
+              </dd>
+
+              <dt>Reason</dt>
+              <dd>{handoff.reason}</dd>
+
+              <dt>Summary</dt>
+              <dd>{handoff.summary}</dd>
+
+              <dt>Status</dt>
+              <dd>
+                <strong>
+                  {handoff.status}
+                </strong>
+              </dd>
+            </dl>
+          </div>
+        )}
+
+        {/* DEMO ORDER DATABASE */}
+
+        <div
+          className={`${styles.operationCard} ${styles.demoCard}`}
+        >
+          <div className={styles.demoHeader}>
+            <div>
+              <h2>Demo orders</h2>
+
+              <p className={styles.operationHint}>
+                Fictional test data only.
+                Use these sample credentials
+                to test order verification.
+              </p>
+            </div>
+
+            <button
+              className={styles.resetButton}
+              disabled={active || resetting}
+              onClick={resetDemo}
+            >
+              {resetting
+                ? "Resetting..."
+                : "Reset demo data"}
+            </button>
+          </div>
+
+          {demoError && (
+            <p className={styles.error}>
+              {demoError}
+            </p>
+          )}
+
+          <div className={styles.tableScroll}>
+            <table className={styles.orderTable}>
+              <thead>
+                <tr>
+                  <th>Order ID</th>
+                  <th>Customer</th>
+                  <th>Last 4 digits</th>
+                  <th>Product</th>
+                  <th>Amount</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {demoOrders.map((order) => (
+                  <tr key={order.orderId}>
+                    <td>{order.orderId}</td>
+
+                    <td>{order.customerName}</td>
+
+                    <td>{order.phoneLast4}</td>
+
+                    <td>{order.item}</td>
+
+                    <td>₹{order.amount}</td>
+
+                    <td>
+                      <strong>
+                        {order.status}
+                      </strong>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            {demoOrders.length === 0 && (
+              <p className={styles.operationHint}>
+                No demo orders loaded.
+              </p>
+            )}
           </div>
         </div>
       </section>
