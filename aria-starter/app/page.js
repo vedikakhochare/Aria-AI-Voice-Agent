@@ -2,8 +2,10 @@
 
 import { useState, useRef, useEffect } from "react";
 import styles from "./aria.module.css";
+
 import ManagerPanel from "./components/ManagerPanel";
 import CallHistory from "./components/CallHistory";
+import AnalyticsDashboard from "./components/AnalyticsDashboard";
 
 import {
   createCallRecord,
@@ -165,8 +167,6 @@ export default function Home() {
   const inactivityStartedRef = useRef(null);
   const currentLanguageRef = useRef("English");
 
-  // Audio debugging reference
-
   const lastDebugTimeRef = useRef(0);
 
   // ========================================
@@ -241,6 +241,7 @@ export default function Home() {
         speed: validated.speed,
         tone: validated.tone,
       });
+
     } else {
       settingsRef.current = saveSettings(validated);
     }
@@ -260,7 +261,6 @@ export default function Home() {
     if (!currentCall) return;
 
     // Prevent duplicate records.
-
     callRef.current = null;
 
     if (historyRef.current.length === 0) {
@@ -282,6 +282,7 @@ export default function Home() {
 
       const updatedHistory = saveCallHistory(record);
 
+      // Updates both call history and analytics.
       setCallHistory(updatedHistory);
       setHistoryError("");
 
@@ -438,9 +439,7 @@ export default function Home() {
       recorderRef.current.ondataavailable = null;
       recorderRef.current.onerror = null;
 
-      if (
-        recorderRef.current.state !== "inactive"
-      ) {
+      if (recorderRef.current.state !== "inactive") {
         try {
           recorderRef.current.stop();
         } catch {
@@ -534,15 +533,10 @@ export default function Home() {
 
     callRef.current = {
       id: crypto.randomUUID(),
-
       startedAt: new Date().toISOString(),
-
       events: [],
-
       session: null,
-
       languages: [],
-
       latencies: [],
 
       initialSettings: {
@@ -600,7 +594,7 @@ export default function Home() {
       }
 
       // ====================================
-      // RESTORED MICROPHONE SENSITIVITY
+      // MICROPHONE CONFIGURATION
       // ====================================
 
       const stream =
@@ -630,10 +624,13 @@ export default function Home() {
           enabled: track?.enabled,
           muted: track?.muted,
           readyState: track?.readyState,
+
           autoGainControl:
             track?.getSettings()?.autoGainControl,
+
           echoCancellation:
             track?.getSettings()?.echoCancellation,
+
           noiseSuppression:
             track?.getSettings()?.noiseSuppression,
         });
@@ -812,7 +809,6 @@ export default function Home() {
       }
 
       // Second inactivity period.
-      // Lock the closing state.
 
       closingRef.current = true;
 
@@ -824,13 +820,8 @@ export default function Home() {
         );
       }
 
-      cancelAnimationFrame(
-        frameRef.current
-      );
-
-      cancelAnimationFrame(
-        bargeFrameRef.current
-      );
+      cancelAnimationFrame(frameRef.current);
+      cancelAnimationFrame(bargeFrameRef.current);
 
       frameRef.current = null;
       bargeFrameRef.current = null;
@@ -840,8 +831,7 @@ export default function Home() {
         prompts.goodbye
       );
 
-      // Do not allow false interruptions
-      // to restart a closing call.
+      // Final farewell cannot restart the call.
 
       await speak(
         prompts.goodbye,
@@ -974,9 +964,7 @@ export default function Home() {
 
       stopping = true;
 
-      cancelAnimationFrame(
-        frameRef.current
-      );
+      cancelAnimationFrame(frameRef.current);
 
       frameRef.current = null;
 
@@ -1007,9 +995,7 @@ export default function Home() {
         return;
       }
 
-      cancelAnimationFrame(
-        frameRef.current
-      );
+      cancelAnimationFrame(frameRef.current);
 
       frameRef.current = null;
 
@@ -1053,16 +1039,14 @@ export default function Home() {
         console.log("[Aria] Recording completed.", {
           audioSize: audio.size,
           mimeType: audio.type,
+
           durationMs: Math.round(
             performance.now() - startedAt
           ),
         });
       }
 
-      await processAudio(
-        audio,
-        session
-      );
+      await processAudio(audio, session);
     };
 
     // ======================================
@@ -1099,7 +1083,7 @@ export default function Home() {
     }
 
     // ======================================
-    // IMPROVED SPEECH DETECTION
+    // SPEECH DETECTION
     // ======================================
 
     function detectSilence() {
@@ -1111,17 +1095,11 @@ export default function Home() {
         return;
       }
 
-      analyser.getFloatTimeDomainData(
-        samples
-      );
+      analyser.getFloatTimeDomainData(samples);
 
       let sum = 0;
 
-      for (
-        let i = 0;
-        i < samples.length;
-        i++
-      ) {
+      for (let i = 0; i < samples.length; i++) {
         sum += samples[i] * samples[i];
       }
 
@@ -1135,9 +1113,7 @@ export default function Home() {
         Math.min(rms * 6, 1)
       );
 
-      // ====================================
-      // RESTORED SENSITIVE SPEECH DETECTION
-      // ====================================
+      // Sensitive microphone detection.
 
       if (rms > SPEECH_THRESHOLD) {
         if (speechStartedAt === null) {
@@ -1163,12 +1139,7 @@ export default function Home() {
         speechStartedAt = null;
       }
 
-      // ====================================
-      // MICROPHONE DIAGNOSTICS
-      // ====================================
-
-      // Limit logs to approximately
-      // two messages per second.
+      // Microphone diagnostics.
 
       if (
         DEBUG_AUDIO &&
@@ -1180,6 +1151,7 @@ export default function Home() {
           rms: Number(rms.toFixed(5)),
           threshold: SPEECH_THRESHOLD,
           speechDetected,
+
           audioContextState:
             contextRef.current?.state,
         });
@@ -1227,9 +1199,7 @@ export default function Home() {
       }
 
       frameRef.current =
-        requestAnimationFrame(
-          detectSilence
-        );
+        requestAnimationFrame(detectSilence);
     }
 
     detectSilence();
@@ -1254,9 +1224,7 @@ export default function Home() {
         };
       }
 
-      if (
-        !aiData.sessionRecord.customerVerified
-      ) {
+      if (!aiData.sessionRecord.customerVerified) {
         setVerifiedOrder(null);
 
       } else {
@@ -1320,8 +1288,7 @@ export default function Home() {
 
     const orderCancelled = events.some(
       event =>
-        event.result?.code ===
-        "ORDER_CANCELLED"
+        event.result?.code === "ORDER_CANCELLED"
     );
 
     if (orderCancelled) {
@@ -1351,8 +1318,7 @@ export default function Home() {
       lastSpeechEndRef.current ||
       performance.now();
 
-    const controller =
-      new AbortController();
+    const controller = new AbortController();
 
     abortRef.current = controller;
 
@@ -1390,12 +1356,7 @@ export default function Home() {
         }
       );
 
-      const sttData =
-        await sttResponse.json();
-
-      // ====================================
-      // TRANSCRIPTION DIAGNOSTICS
-      // ====================================
+      const sttData = await sttResponse.json();
 
       if (DEBUG_AUDIO) {
         console.log(
@@ -1405,11 +1366,14 @@ export default function Home() {
             audioSize: audio.size,
             confidence: sttData.confidence,
             accepted: sttData.accepted,
+
             hasTranscript: Boolean(
               sttData.transcript
             ),
+
             transcriptLength:
               sttData.transcript?.length || 0,
+
             responseTime:
               sttData.responseTime,
           }
@@ -1498,8 +1462,7 @@ export default function Home() {
         }
       );
 
-      const aiData =
-        await aiResponse.json();
+      const aiData = await aiResponse.json();
 
       if (!isCurrent(session)) return;
 
@@ -1516,8 +1479,10 @@ export default function Home() {
         console.log("[Aria] AI response received.", {
           accepted: aiData.accepted,
           language: aiData.language,
+
           endCallRequested:
             aiData.endCallRequested,
+
           responseTime:
             aiData.responseTime,
         });
@@ -1632,9 +1597,7 @@ export default function Home() {
 
     if (!analyser) return;
 
-    cancelAnimationFrame(
-      bargeFrameRef.current
-    );
+    cancelAnimationFrame(bargeFrameRef.current);
 
     const samples = new Float32Array(
       analyser.fftSize
@@ -1653,17 +1616,11 @@ export default function Home() {
         return;
       }
 
-      analyser.getFloatTimeDomainData(
-        samples
-      );
+      analyser.getFloatTimeDomainData(samples);
 
       let sum = 0;
 
-      for (
-        let i = 0;
-        i < samples.length;
-        i++
-      ) {
+      for (let i = 0; i < samples.length; i++) {
         sum += samples[i] * samples[i];
       }
 
@@ -1878,8 +1835,7 @@ export default function Home() {
           }
         }
 
-        // Allow normal conversation
-        // interruptions, but not final farewells.
+        // Allow normal conversation interruptions.
 
         if (
           allowInterruptions &&
@@ -1984,9 +1940,12 @@ export default function Home() {
   return (
     <main className={styles.main}>
 
-      {/* HEADER */}
+      {/* =====================================
+          HEADER
+          ===================================== */}
 
       <header className={styles.header}>
+
         <div>
           <div className={styles.brand}>
             AURA SKINCARE
@@ -2002,15 +1961,19 @@ export default function Home() {
             ? "● Call active"
             : "● Standby"}
         </span>
+
       </header>
 
-      {/* MAIN VOICE INTERFACE */}
+      {/* =====================================
+          MAIN VOICE INTERFACE
+          ===================================== */}
 
       <section className={styles.layout}>
 
         {/* CALL PANEL */}
 
         <div className={styles.callPanel}>
+
           <div className={styles.eyebrow}>
             YOUR PERSONAL SUPPORT ASSISTANT
           </div>
@@ -2025,6 +1988,7 @@ export default function Home() {
             }`}
           >
             <div className={styles.wave}>
+
               {[0.4, 0.7, 1, 0.7, 0.4].map(
                 (factor, i) => (
                   <span
@@ -2042,6 +2006,7 @@ export default function Home() {
                   />
                 )
               )}
+
             </div>
           </div>
 
@@ -2070,11 +2035,13 @@ export default function Home() {
             {status}
 
             {active ? "..." : ""}
+
           </div>
 
           {/* CALL CONTROLS */}
 
           <div className={styles.buttons}>
+
             <button
               className={styles.startButton}
               disabled={
@@ -2094,6 +2061,7 @@ export default function Home() {
             >
               End Call
             </button>
+
           </div>
 
           {/* ERROR MESSAGE */}
@@ -2110,6 +2078,7 @@ export default function Home() {
           {/* PERFORMANCE METRICS */}
 
           <div className={styles.metrics}>
+
             <div>
               <small>Response latency</small>
 
@@ -2133,12 +2102,14 @@ export default function Home() {
                 }
               </strong>
             </div>
+
           </div>
 
           {/* CURRENT VOICE SETTINGS */}
 
           {settingsReady && (
             <div className={styles.metrics}>
+
               <div>
                 <small>Speaking speed</small>
 
@@ -2158,6 +2129,7 @@ export default function Home() {
                   {voiceSettings.tone}
                 </strong>
               </div>
+
             </div>
           )}
 
@@ -2180,12 +2152,15 @@ export default function Home() {
             Completed calls are saved locally.
             Please use fictional demo information.
           </p>
+
         </div>
 
         {/* LIVE TRANSCRIPT PANEL */}
 
         <div className={styles.transcriptPanel}>
+
           <div className={styles.transcriptHeader}>
+
             <div>
               <h2>Live conversation</h2>
 
@@ -2197,9 +2172,11 @@ export default function Home() {
             <span>
               {messages.length} messages
             </span>
+
           </div>
 
           <div className={styles.transcript}>
+
             {messages.length === 0 && (
               <div className={styles.empty}>
                 Your conversation will appear
@@ -2217,7 +2194,9 @@ export default function Home() {
                     : styles.ariaMessage
                 }`}
               >
+
                 <div className={styles.messageMeta}>
+
                   <strong>
                     {message.role === "user"
                       ? "You"
@@ -2227,15 +2206,20 @@ export default function Home() {
                   <span>
                     {message.time}
                   </span>
+
                 </div>
 
                 <p>{message.content}</p>
+
               </div>
             ))}
 
             <div ref={bottomRef} />
+
           </div>
+
         </div>
+
       </section>
 
       {/* =====================================
@@ -2247,6 +2231,7 @@ export default function Home() {
         {/* TOOL ACTIVITY */}
 
         <div className={styles.operationCard}>
+
           <h2>Tool activity</h2>
 
           <p className={styles.operationHint}>
@@ -2264,11 +2249,13 @@ export default function Home() {
             className={styles.eventList}
             aria-live="polite"
           >
+
             {toolEvents.map((event, index) => (
               <div
                 className={styles.event}
                 key={index}
               >
+
                 <strong>
                   {event.tool}
                 </strong>
@@ -2288,14 +2275,18 @@ export default function Home() {
 
                   {event.code || ""}
                 </small>
+
               </div>
             ))}
+
           </div>
+
         </div>
 
         {/* VERIFIED ORDER DETAILS */}
 
         <div className={styles.operationCard}>
+
           <h2>Verified order</h2>
 
           {!verifiedOrder ? (
@@ -2303,8 +2294,10 @@ export default function Home() {
               Verify an order to view customer
               and order details.
             </p>
+
           ) : (
             <dl className={styles.details}>
+
               <dt>Order ID</dt>
               <dd>{verifiedOrder.orderId}</dd>
 
@@ -2343,6 +2336,7 @@ export default function Home() {
               <dd>
                 {verifiedOrder.notes || "—"}
               </dd>
+
             </dl>
           )}
 
@@ -2353,12 +2347,14 @@ export default function Home() {
                 confirmation from the customer.
               </p>
             )}
+
         </div>
 
         {/* HUMAN HANDOFF */}
 
         {handoff && (
           <div className={styles.operationCard}>
+
             <h2>Human support handoff</h2>
 
             <p className={styles.operationHint}>
@@ -2367,6 +2363,7 @@ export default function Home() {
             </p>
 
             <dl className={styles.details}>
+
               <dt>Handoff ID</dt>
               <dd>{handoff.handoffId}</dd>
 
@@ -2391,7 +2388,9 @@ export default function Home() {
                   {handoff.status}
                 </strong>
               </dd>
+
             </dl>
+
           </div>
         )}
 
@@ -2400,7 +2399,9 @@ export default function Home() {
         <div
           className={`${styles.operationCard} ${styles.demoCard}`}
         >
+
           <div className={styles.demoHeader}>
+
             <div>
               <h2>Demo orders</h2>
 
@@ -2420,6 +2421,7 @@ export default function Home() {
                 ? "Resetting..."
                 : "Reset demo data"}
             </button>
+
           </div>
 
           {demoError && (
@@ -2429,7 +2431,9 @@ export default function Home() {
           )}
 
           <div className={styles.tableScroll}>
+
             <table className={styles.orderTable}>
+
               <thead>
                 <tr>
                   <th>Order ID</th>
@@ -2442,8 +2446,10 @@ export default function Home() {
               </thead>
 
               <tbody>
+
                 {demoOrders.map(order => (
                   <tr key={order.orderId}>
+
                     <td>{order.orderId}</td>
 
                     <td>{order.customerName}</td>
@@ -2459,9 +2465,12 @@ export default function Home() {
                         {order.status}
                       </strong>
                     </td>
+
                   </tr>
                 ))}
+
               </tbody>
+
             </table>
 
             {demoOrders.length === 0 && (
@@ -2469,8 +2478,11 @@ export default function Home() {
                 No demo orders loaded.
               </p>
             )}
+
           </div>
+
         </div>
+
       </section>
 
       {/* =====================================
@@ -2486,6 +2498,16 @@ export default function Home() {
       )}
 
       {/* =====================================
+          MANAGER ANALYTICS DASHBOARD
+          ===================================== */}
+
+      {settingsReady && (
+        <AnalyticsDashboard
+          records={callHistory}
+        />
+      )}
+
+      {/* =====================================
           PERSISTENT CALL HISTORY
           ===================================== */}
 
@@ -2496,14 +2518,18 @@ export default function Home() {
         onClear={handleClearHistory}
       />
 
-      {/* FOOTER */}
+      {/* =====================================
+          FOOTER
+          ===================================== */}
 
       <footer className={styles.footer}>
+
         ARIA · INTELLIGENT VOICE SUPPORT
 
         <span>
           English · Hindi · Hinglish
         </span>
+
       </footer>
 
     </main>
