@@ -2,6 +2,14 @@
 
 import { useState, useRef, useEffect } from "react";
 import styles from "./aria.module.css";
+import ManagerPanel from "./components/ManagerPanel";
+
+import {
+  DEFAULT_SETTINGS,
+  loadSettings,
+  saveSettings,
+  sanitizeSettings,
+} from "../lib/voiceSettings";
 
 // ==========================================
 // CONFIGURATION
@@ -15,17 +23,50 @@ const BARGE_IN_THRESHOLD = 0.045;
 const BARGE_IN_DURATION = 200;
 const BARGE_IN_GRACE_PERIOD = 350;
 
+const GREETINGS = {
+  Auto:
+    "Hello! Welcome to Aura Skincare. I'm Aria. How can I help you today?",
+
+  English:
+    "Hello! Welcome to Aura Skincare. I'm Aria. How can I help you today?",
+
+  Hindi:
+    "नमस्ते! ऑरा स्किनकेयर में आपका स्वागत है। मैं आरिया हूँ। मैं आपकी कैसे मदद कर सकती हूँ?",
+
+  Hinglish:
+    "नमस्ते! Aura Skincare में आपका स्वागत है। मैं Aria हूँ। बताइए, मैं आपकी कैसे help कर सकती हूँ?",
+};
+
 // ==========================================
 // MAIN COMPONENT
 // ==========================================
 
 export default function Home() {
+  // Voice conversation states
+
   const [active, setActive] = useState(false);
   const [status, setStatus] = useState("Ready");
   const [messages, setMessages] = useState([]);
   const [latency, setLatency] = useState(null);
   const [error, setError] = useState("");
   const [level, setLevel] = useState(0);
+
+  // Manager settings
+
+  const [voiceSettings, setVoiceSettings] = useState({
+    ...DEFAULT_SETTINGS,
+  });
+
+  const [settingsReady, setSettingsReady] =
+    useState(false);
+
+  const settingsRef = useRef({
+    ...DEFAULT_SETTINGS,
+  });
+
+  const callSettingsRef = useRef({
+    ...DEFAULT_SETTINGS,
+  });
 
   // Order management states
 
@@ -42,10 +83,12 @@ export default function Home() {
   const serverSessionRef = useRef(null);
   const activeRef = useRef(false);
   const sessionRef = useRef(0);
+
   const streamRef = useRef(null);
   const contextRef = useRef(null);
   const analyserRef = useRef(null);
   const recorderRef = useRef(null);
+
   const frameRef = useRef(null);
   const historyRef = useRef([]);
   const abortRef = useRef(null);
@@ -72,6 +115,15 @@ export default function Home() {
   // ==========================================
 
   useEffect(() => {
+    const savedSettings = loadSettings();
+
+    settingsRef.current = savedSettings;
+
+    setVoiceSettings(savedSettings);
+    setSettingsReady(true);
+  }, []);
+
+  useEffect(() => {
     bottomRef.current?.scrollIntoView({
       behavior: "smooth",
       block: "nearest",
@@ -84,9 +136,45 @@ export default function Home() {
     return () => {
       activeRef.current = false;
       sessionRef.current++;
+
       releaseResources();
     };
   }, []);
+
+  // ==========================================
+  // MANAGER SETTINGS MANAGEMENT
+  // ==========================================
+
+  function handleSettingsChange(updatedSettings) {
+    const validated = sanitizeSettings({
+      ...settingsRef.current,
+      ...updatedSettings,
+    });
+
+    if (activeRef.current) {
+      // Only speed and tone can change
+      // during an active call.
+
+      callSettingsRef.current = {
+        ...callSettingsRef.current,
+        speed: validated.speed,
+        tone: validated.tone,
+      };
+
+      settingsRef.current = saveSettings({
+        ...settingsRef.current,
+        speed: validated.speed,
+        tone: validated.tone,
+      });
+    } else {
+      settingsRef.current =
+        saveSettings(validated);
+    }
+
+    setVoiceSettings({
+      ...settingsRef.current,
+    });
+  }
 
   // ==========================================
   // DEMO ORDER MANAGEMENT
@@ -106,9 +194,13 @@ export default function Home() {
 
       const data = await response.json();
 
-      setDemoOrders(data.orders || []);
-      setDemoError("");
+      setDemoOrders(
+        Array.isArray(data.orders)
+          ? data.orders
+          : []
+      );
 
+      setDemoError("");
     } catch (err) {
       setDemoError(err.message);
     }
@@ -143,10 +235,8 @@ export default function Home() {
       serverSessionRef.current = null;
 
       await loadDemoOrders();
-
     } catch (err) {
       setDemoError(err.message);
-
     } finally {
       setResetting(false);
     }
@@ -174,7 +264,6 @@ export default function Home() {
         }),
 
         keepalive: true,
-
       }).catch(() => {});
     }
   }
@@ -243,6 +332,8 @@ export default function Home() {
       role,
       content,
 
+      timestamp: new Date().toISOString(),
+
       time: new Date().toLocaleTimeString([], {
         hour: "2-digit",
         minute: "2-digit",
@@ -263,7 +354,23 @@ export default function Home() {
   // ==========================================
 
   async function startCall() {
-    if (activeRef.current || resetting) return;
+    if (
+      activeRef.current ||
+      resetting ||
+      !settingsReady
+    ) {
+      return;
+    }
+
+    // Capture manager settings for this call.
+
+    callSettingsRef.current = sanitizeSettings(
+      settingsRef.current
+    );
+
+    // Stop any manager voice preview.
+
+    window.speechSynthesis?.cancel();
 
     const session = ++sessionRef.current;
 
@@ -357,8 +464,13 @@ export default function Home() {
 
       analyserRef.current = analyser;
 
+      // Select greeting according to manager
+      // language preferences.
+
       const greeting =
-        "Hello! Welcome to Aura Skincare. I'm Aria. How can I help you today?";
+        GREETINGS[
+          callSettingsRef.current.language
+        ] || GREETINGS.English;
 
       addMessage("assistant", greeting);
 
@@ -367,7 +479,6 @@ export default function Home() {
       if (isCurrent(session)) {
         listen(session);
       }
-
     } catch (err) {
       if (!isCurrent(session)) return;
 
@@ -433,7 +544,6 @@ export default function Home() {
 
     try {
       recorder = new MediaRecorder(stream);
-
     } catch {
       endCall();
 
@@ -506,7 +616,6 @@ export default function Home() {
 
     try {
       recorder.start(250);
-
     } catch {
       endCall();
 
@@ -550,7 +659,6 @@ export default function Home() {
         if (speechDetected) {
           lastSpeechTime = now;
         }
-
       } else {
         speechFrames = 0;
       }
@@ -601,6 +709,13 @@ export default function Home() {
         !aiData.sessionRecord.customerVerified
       ) {
         setVerifiedOrder(null);
+      } else {
+        setVerifiedOrder((previous) =>
+          previous?.orderId ===
+          aiData.sessionRecord.orderId
+            ? previous
+            : null
+        );
       }
     }
 
@@ -714,7 +829,7 @@ export default function Home() {
         return;
       }
 
-      // Preserve previous conversation context.
+      // Preserve conversation context.
 
       const previousHistory =
         historyRef.current
@@ -743,12 +858,17 @@ export default function Home() {
 
           body: JSON.stringify({
             message: transcript,
-            history: previousHistory,
 
-            // Retain server session across turns.
+            history: previousHistory,
 
             sessionId:
               serverSessionRef.current,
+
+            // Send current manager preferences.
+
+            settings: {
+              ...callSettingsRef.current,
+            },
           }),
 
           signal: controller.signal,
@@ -767,7 +887,7 @@ export default function Home() {
         );
       }
 
-      // Update actual backend action results.
+      // Update backend tool results.
 
       processToolResults(aiData);
 
@@ -805,7 +925,6 @@ export default function Home() {
       if (isCurrent(session)) {
         listen(session);
       }
-
     } catch (err) {
       if (!isCurrent(session)) return;
 
@@ -817,7 +936,6 @@ export default function Home() {
           : err.message ||
             "Something went wrong."
       );
-
     } finally {
       clearTimeout(requestTimeout);
 
@@ -888,7 +1006,6 @@ export default function Home() {
 
             return;
           }
-
         } else {
           speechStartedAt = null;
         }
@@ -927,7 +1044,7 @@ export default function Home() {
       const utterance =
         new SpeechSynthesisUtterance(text);
 
-      // Detect Hindi and Hinglish.
+      // Detect Hindi and Hinglish responses.
 
       const isHindi =
         /[\u0900-\u097F]/.test(text);
@@ -935,25 +1052,66 @@ export default function Home() {
       utterance.lang =
         isHindi ? "hi-IN" : "en-IN";
 
-      utterance.rate = 1.0;
+      // --------------------------------------
+      // LIVE MANAGER SPEAKING SPEED
+      // --------------------------------------
+
+      const currentSettings =
+        callSettingsRef.current;
+
+      utterance.rate = currentSettings.speed;
       utterance.pitch = 1.0;
       utterance.volume = 1.0;
 
+      // --------------------------------------
+      // MANAGER VOICE SELECTION
+      // --------------------------------------
+
       const voices = synthesis.getVoices();
 
-      const voice =
+      const languagePrefix =
+        isHindi ? "hi" : "en";
+
+      const selectedVoice = voices.find(
+        (voice) =>
+          voice.voiceURI === currentSettings.voice
+      );
+
+      // Only use the selected voice if it
+      // supports the current response language.
+
+      const compatibleVoice =
+        selectedVoice &&
+        selectedVoice.lang
+          .toLowerCase()
+          .startsWith(languagePrefix)
+          ? selectedVoice
+          : null;
+
+      // Automatic language-compatible fallback.
+
+      const fallbackVoice =
         voices.find(
-          (v) => v.lang === utterance.lang
+          (voice) =>
+            voice.lang.toLowerCase() ===
+            utterance.lang.toLowerCase()
         ) ||
-        voices.find((v) =>
-          v.lang.startsWith(
-            isHindi ? "hi" : "en"
-          )
+        voices.find((voice) =>
+          voice.lang
+            .toLowerCase()
+            .startsWith(languagePrefix)
         );
 
-      if (voice) {
-        utterance.voice = voice;
+      const finalVoice =
+        compatibleVoice || fallbackVoice;
+
+      if (finalVoice) {
+        utterance.voice = finalVoice;
       }
+
+      // --------------------------------------
+      // SPEECH PLAYBACK MANAGEMENT
+      // --------------------------------------
 
       let finished = false;
 
@@ -987,7 +1145,6 @@ export default function Home() {
         );
 
         synthesis.cancel();
-
       }, 45000);
 
       speechCancelRef.current = () => {
@@ -1057,7 +1214,6 @@ export default function Home() {
 
       try {
         synthesis.speak(utterance);
-
       } catch (err) {
         finish(err);
       }
@@ -1189,7 +1345,11 @@ export default function Home() {
           <div className={styles.buttons}>
             <button
               className={styles.startButton}
-              disabled={active || resetting}
+              disabled={
+                active ||
+                resetting ||
+                !settingsReady
+              }
               onClick={startCall}
             >
               Start Call
@@ -1242,6 +1402,32 @@ export default function Home() {
               </strong>
             </div>
           </div>
+
+          {/* CURRENT VOICE SETTINGS */}
+
+          {settingsReady && (
+            <div className={styles.metrics}>
+              <div>
+                <small>Speaking speed</small>
+
+                <strong>
+                  {voiceSettings.speed.toFixed(1)}x
+                </strong>
+              </div>
+
+              <div>
+                <small>Conversation tone</small>
+
+                <strong
+                  style={{
+                    fontSize: "18px",
+                  }}
+                >
+                  {voiceSettings.tone}
+                </strong>
+              </div>
+            </div>
+          )}
 
           <p className={styles.note}>
             Microphone access is used
@@ -1544,6 +1730,18 @@ export default function Home() {
           </div>
         </div>
       </section>
+
+      {/* =====================================
+          MANAGER CONTROL PANEL
+          ===================================== */}
+
+      {settingsReady && (
+        <ManagerPanel
+          settings={voiceSettings}
+          onChange={handleSettingsChange}
+          active={active}
+        />
+      )}
 
       {/* FOOTER */}
 

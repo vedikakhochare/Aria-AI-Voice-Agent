@@ -497,3 +497,339 @@
     padding: 24px;
   }
 }
+/* ==========================================
+   MANAGER CONTROL PANEL
+   ========================================== */
+
+.managerPanel {
+  max-width: 1400px;
+  margin: 24px auto 0;
+  padding: 32px;
+  background: #ffffff;
+  border: 1px solid #e0e5dc;
+  border-radius: 28px;
+  box-shadow: 0 12px 40px #253d3106;
+}
+
+.managerHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 20px;
+}
+
+.managerEyebrow {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 2.5px;
+  color: #789080;
+  margin-bottom: 12px;
+}
+
+.managerHeader h2 {
+  font-size: 28px;
+  letter-spacing: -0.8px;
+  margin: 0 0 8px;
+}
+
+.managerHeader p {
+  color: #748579;
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 0;
+}
+
+.managerToggle {
+  border: 1px solid #dce5d8;
+  border-radius: 24px;
+  padding: 10px 18px;
+  background: #f3f6f0;
+  color: #315d46;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.managerNotice {
+  margin: 24px 0;
+  padding: 15px 18px;
+  background: #edf3e9;
+  color: #42644c;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.managerGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.settingCard {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 22px;
+  border: 1px solid #e0e5dc;
+  border-radius: 20px;
+  background: #fafbf8;
+}
+
+.settingCard h3 {
+  font-size: 16px;
+  margin: 0;
+  color: #233d31;
+}
+
+.settingCard p {
+  font-size: 12px;
+  color: #748579;
+  line-height: 1.65;
+  margin: 10px 0 18px;
+}
+
+.settingHeading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.speedValue {
+  color: #315d46;
+  font-size: 26px;
+  font-weight: 600;
+}
+
+.speedSlider {
+  width: 100%;
+  margin: 24px 0 14px;
+  accent-color: #315d46;
+  cursor: pointer;
+}
+
+.sliderLabels {
+  display: flex;
+  justify-content: space-between;
+  gap: 5px;
+  color: #748579;
+  font-size: 10px;
+  margin-bottom: 24px;
+}
+
+.toneOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.toneOption {
+  text-align: left;
+  padding: 12px 14px;
+  background: #ffffff;
+  border: 1px solid #dce5d8;
+  border-radius: 12px;
+  color: #315d46;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.toneOption strong {
+  display: block;
+  font-size: 13px;
+  margin-bottom: 5px;
+}
+
+.toneOption small {
+  display: block;
+  font-size: 11px;
+  color: #748579;
+  line-height: 1.5;
+}
+
+.selectedOption {
+  background: #e2eade !important;
+  border-color: #527a60 !important;
+  color: #233d31 !important;
+}
+
+.managerSelect {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #dce5d8;
+  border-radius: 12px;
+  color: #233d31;
+  background: #ffffff;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+
+.previewButton {
+  width: 100%;
+  border: none;
+  border-radius: 12px;
+  background: #315d46;
+  color: #ffffff;
+  padding: 12px;
+  font-size: 13px;
+  cursor: pointer;
+  margin-bottom: 20px;
+}
+
+.previewButton:hover:not(:disabled) {
+  background: #426f54;
+}
+
+.choiceGroup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.choiceButton {
+  padding: 10px 15px;
+  border: 1px solid #dce5d8;
+  border-radius: 20px;
+  background: #ffffff;
+  color: #42644c;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.choiceButton:hover:not(:disabled),
+.toneOption:hover:not(:disabled) {
+  background: #edf3e9;
+}
+
+.instructionsInput {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 13px;
+  border: 1px solid #dce5d8;
+  border-radius: 12px;
+  resize: vertical;
+  min-height: 100px;
+  background: #ffffff;
+  color: #233d31;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.instructionsInput::placeholder {
+  color: #91a095;
+}
+
+.characterCount {
+  text-align: right;
+  font-size: 10px;
+  color: #748579;
+  margin: 8px 0 20px;
+}
+
+.liveLabel,
+.nextCallLabel {
+  align-self: flex-start;
+  display: inline-block;
+  margin-top: auto;
+  padding: 6px 10px;
+  border-radius: 20px;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.liveLabel {
+  background: #e2eade;
+  color: #315d46;
+}
+
+.nextCallLabel {
+  background: #f0eee6;
+  color: #827451;
+}
+
+.settingDescription {
+  margin-top: 0 !important;
+}
+
+.policyNotice {
+  background: #f3f6f0;
+  border-left: 3px solid #527a60;
+  padding: 16px 20px;
+  border-radius: 0 12px 12px 0;
+  margin-top: 24px;
+}
+
+.policyNotice strong {
+  font-size: 13px;
+  color: #315d46;
+}
+
+.policyNotice p {
+  color: #748579;
+  font-size: 12px;
+  line-height: 1.7;
+  margin: 8px 0 0;
+}
+
+.managerFooter {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 15px;
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid #e7ece4;
+}
+
+.managerFooter span {
+  color: #748579;
+  font-size: 12px;
+}
+
+.managerPanel button:disabled,
+.managerPanel select:disabled,
+.managerPanel textarea:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.managerPanel button:focus-visible,
+.managerPanel input:focus-visible,
+.managerPanel select:focus-visible,
+.managerPanel textarea:focus-visible {
+  outline: 2px solid #527a60;
+  outline-offset: 3px;
+}
+
+/* ==========================================
+   RESPONSIVE MANAGER PANEL
+   ========================================== */
+
+@media (max-width: 1100px) {
+  .managerGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 650px) {
+  .managerPanel {
+    padding: 22px;
+  }
+
+  .managerGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .managerHeader h2 {
+    font-size: 23px;
+  }
+
+  .settingCard {
+    padding: 18px;
+  }
+}
