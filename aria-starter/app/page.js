@@ -3,6 +3,14 @@
 import { useState, useRef, useEffect } from "react";
 import styles from "./aria.module.css";
 import ManagerPanel from "./components/ManagerPanel";
+import CallHistory from "./components/CallHistory";
+
+import {
+  createCallRecord,
+  loadCallHistory,
+  saveCallHistory,
+  clearCallHistory,
+} from "../lib/callHistory";
 
 import {
   DEFAULT_SETTINGS,
@@ -24,17 +32,13 @@ const BARGE_IN_DURATION = 200;
 const BARGE_IN_GRACE_PERIOD = 350;
 
 const GREETINGS = {
-  Auto:
-    "Hello! Welcome to Aura Skincare. I'm Aria. How can I help you today?",
+  Auto: "Hello! Welcome to Aura Skincare. I'm Aria. How can I help you today?",
 
-  English:
-    "Hello! Welcome to Aura Skincare. I'm Aria. How can I help you today?",
+  English: "Hello! Welcome to Aura Skincare. I'm Aria. How can I help you today?",
 
-  Hindi:
-    "नमस्ते! ऑरा स्किनकेयर में आपका स्वागत है। मैं आरिया हूँ। मैं आपकी कैसे मदद कर सकती हूँ?",
+  Hindi: "नमस्ते! ऑरा स्किनकेयर में आपका स्वागत है। मैं आरिया हूँ। मैं आपकी कैसे मदद कर सकती हूँ?",
 
-  Hinglish:
-    "नमस्ते! Aura Skincare में आपका स्वागत है। मैं Aria हूँ। बताइए, मैं आपकी कैसे help कर सकती हूँ?",
+  Hinglish: "नमस्ते! Aura Skincare में आपका स्वागत है। मैं Aria हूँ। बताइए, मैं आपकी कैसे help कर सकती हूँ?",
 };
 
 // ==========================================
@@ -42,6 +46,7 @@ const GREETINGS = {
 // ==========================================
 
 export default function Home() {
+
   // Voice conversation states
 
   const [active, setActive] = useState(false);
@@ -51,14 +56,20 @@ export default function Home() {
   const [error, setError] = useState("");
   const [level, setLevel] = useState(0);
 
+  // Persistent call history
+
+  const [callHistory, setCallHistory] = useState([]);
+  const [historyError, setHistoryError] = useState("");
+
+  const callRef = useRef(null);
+
   // Manager settings
 
   const [voiceSettings, setVoiceSettings] = useState({
     ...DEFAULT_SETTINGS,
   });
 
-  const [settingsReady, setSettingsReady] =
-    useState(false);
+  const [settingsReady, setSettingsReady] = useState(false);
 
   const settingsRef = useRef({
     ...DEFAULT_SETTINGS,
@@ -78,11 +89,13 @@ export default function Home() {
   const [demoError, setDemoError] = useState("");
   const [resetting, setResetting] = useState(false);
 
-  // Session and audio references
+  // Session references
 
   const serverSessionRef = useRef(null);
   const activeRef = useRef(false);
   const sessionRef = useRef(0);
+
+  // Audio references
 
   const streamRef = useRef(null);
   const contextRef = useRef(null);
@@ -111,7 +124,7 @@ export default function Home() {
   }
 
   // ==========================================
-  // EFFECTS
+  // INITIALIZATION
   // ==========================================
 
   useEffect(() => {
@@ -121,6 +134,14 @@ export default function Home() {
 
     setVoiceSettings(savedSettings);
     setSettingsReady(true);
+
+    try {
+      setCallHistory(loadCallHistory());
+    } catch {
+      setHistoryError(
+        "Saved call history could not be loaded."
+      );
+    }
   }, []);
 
   useEffect(() => {
@@ -142,7 +163,7 @@ export default function Home() {
   }, []);
 
   // ==========================================
-  // MANAGER SETTINGS MANAGEMENT
+  // MANAGER SETTINGS
   // ==========================================
 
   function handleSettingsChange(updatedSettings) {
@@ -167,13 +188,71 @@ export default function Home() {
         tone: validated.tone,
       });
     } else {
-      settingsRef.current =
-        saveSettings(validated);
+      settingsRef.current = saveSettings(validated);
     }
 
     setVoiceSettings({
       ...settingsRef.current,
     });
+  }
+
+  // ==========================================
+  // CALL HISTORY MANAGEMENT
+  // ==========================================
+
+  function finalizeCallRecord(reason = "ended") {
+    const currentCall = callRef.current;
+
+    if (!currentCall) return;
+
+    // Prevent duplicate call records.
+
+    callRef.current = null;
+
+    // Do not save failed connection attempts
+    // that never produced a conversation.
+
+    if (historyRef.current.length === 0) {
+      return;
+    }
+
+    try {
+      const record = createCallRecord({
+        ...currentCall,
+
+        messages: [...historyRef.current],
+
+        settings: {
+          ...callSettingsRef.current,
+        },
+
+        reason,
+      });
+
+      const updatedHistory = saveCallHistory(record);
+
+      setCallHistory(updatedHistory);
+      setHistoryError("");
+
+    } catch {
+      setHistoryError(
+        "Unable to save the completed call record."
+      );
+    }
+  }
+
+  function handleClearHistory() {
+    if (activeRef.current) return;
+
+    try {
+      setCallHistory(clearCallHistory());
+      setHistoryError("");
+
+    } catch {
+      setHistoryError(
+        "Unable to clear saved call history."
+      );
+    }
   }
 
   // ==========================================
@@ -201,6 +280,7 @@ export default function Home() {
       );
 
       setDemoError("");
+
     } catch (err) {
       setDemoError(err.message);
     }
@@ -233,10 +313,15 @@ export default function Home() {
 
       historyRef.current = [];
       serverSessionRef.current = null;
+      callRef.current = null;
+
+      // Saved call history is preserved.
 
       await loadDemoOrders();
+
     } catch (err) {
       setDemoError(err.message);
+
     } finally {
       setResetting(false);
     }
@@ -304,7 +389,7 @@ export default function Home() {
     }
 
     streamRef.current?.getTracks().forEach(
-      (track) => track.stop()
+      track => track.stop()
     );
 
     if (
@@ -328,13 +413,15 @@ export default function Home() {
   // ==========================================
 
   function addMessage(role, content) {
+    const now = new Date();
+
     const message = {
       role,
       content,
 
-      timestamp: new Date().toISOString(),
+      timestamp: now.toISOString(),
 
-      time: new Date().toLocaleTimeString([], {
+      time: now.toLocaleTimeString([], {
         hour: "2-digit",
         minute: "2-digit",
         second: "2-digit",
@@ -362,17 +449,33 @@ export default function Home() {
       return;
     }
 
-    // Capture manager settings for this call.
-
     callSettingsRef.current = sanitizeSettings(
       settingsRef.current
     );
 
-    // Stop any manager voice preview.
-
     window.speechSynthesis?.cancel();
 
     const session = ++sessionRef.current;
+
+    // Create a unique structured call session.
+
+    callRef.current = {
+      id: crypto.randomUUID(),
+
+      startedAt: new Date().toISOString(),
+
+      events: [],
+
+      session: null,
+
+      languages: [],
+
+      latencies: [],
+
+      initialSettings: {
+        ...callSettingsRef.current,
+      },
+    };
 
     activeRef.current = true;
 
@@ -426,7 +529,7 @@ export default function Home() {
 
       if (!isCurrent(session)) {
         stream.getTracks().forEach(
-          (track) => track.stop()
+          track => track.stop()
         );
 
         return;
@@ -479,10 +582,11 @@ export default function Home() {
       if (isCurrent(session)) {
         listen(session);
       }
+
     } catch (err) {
       if (!isCurrent(session)) return;
 
-      endCall();
+      endCall("error");
 
       setError(
         err.message || "Unable to start call."
@@ -494,10 +598,16 @@ export default function Home() {
   // END CALL
   // ==========================================
 
-  function endCall() {
+  function endCall(reason = "ended") {
+    if (!activeRef.current) return;
+
     activeRef.current = false;
 
     sessionRef.current++;
+
+    // Save the call before clearing server state.
+
+    finalizeCallRecord(reason);
 
     releaseResources();
 
@@ -505,7 +615,7 @@ export default function Home() {
     setLevel(0);
     setStatus("Call ended");
 
-    setSessionRecord((previous) =>
+    setSessionRecord(previous =>
       previous
         ? {
             ...previous,
@@ -531,7 +641,7 @@ export default function Home() {
     const analyser = analyserRef.current;
 
     if (!stream || !analyser) {
-      endCall();
+      endCall("error");
 
       setError(
         "Microphone connection was lost."
@@ -544,8 +654,9 @@ export default function Home() {
 
     try {
       recorder = new MediaRecorder(stream);
+
     } catch {
-      endCall();
+      endCall("error");
 
       setError(
         "Unable to initialize recording."
@@ -568,7 +679,7 @@ export default function Home() {
 
     const startedAt = performance.now();
 
-    recorder.ondataavailable = (event) => {
+    recorder.ondataavailable = event => {
       if (event.data.size > 0) {
         chunks.push(event.data);
       }
@@ -606,7 +717,7 @@ export default function Home() {
 
     recorder.onerror = () => {
       if (isCurrent(session)) {
-        endCall();
+        endCall("error");
 
         setError(
           "Microphone recording failed."
@@ -616,8 +727,9 @@ export default function Home() {
 
     try {
       recorder.start(250);
+
     } catch {
-      endCall();
+      endCall("error");
 
       setError(
         "Unable to start recording."
@@ -659,6 +771,7 @@ export default function Home() {
         if (speechDetected) {
           lastSpeechTime = now;
         }
+
       } else {
         speechFrames = 0;
       }
@@ -701,16 +814,24 @@ export default function Home() {
     }
 
     if (aiData.sessionRecord) {
-      setSessionRecord(
-        aiData.sessionRecord
-      );
+      setSessionRecord(aiData.sessionRecord);
+
+      // Store latest server session state
+      // in the structured call record.
+
+      if (callRef.current) {
+        callRef.current.session = {
+          ...aiData.sessionRecord,
+        };
+      }
 
       if (
         !aiData.sessionRecord.customerVerified
       ) {
         setVerifiedOrder(null);
+
       } else {
-        setVerifiedOrder((previous) =>
+        setVerifiedOrder(previous =>
           previous?.orderId ===
           aiData.sessionRecord.orderId
             ? previous
@@ -724,10 +845,25 @@ export default function Home() {
         ? aiData.toolEvents
         : [];
 
-    setToolEvents((previous) => [
+    setToolEvents(previous => [
       ...previous,
       ...events,
     ]);
+
+    // Record actual backend tool executions.
+
+    if (callRef.current) {
+      callRef.current.events.push(...events);
+
+      if (
+        typeof aiData.language === "string" &&
+        aiData.language
+      ) {
+        callRef.current.languages.push(
+          aiData.language
+        );
+      }
+    }
 
     for (const event of events) {
       const result = event.result;
@@ -747,7 +883,7 @@ export default function Home() {
     }
 
     const orderCancelled = events.some(
-      (event) =>
+      event =>
         event.result?.code ===
         "ORDER_CANCELLED"
     );
@@ -829,12 +965,10 @@ export default function Home() {
         return;
       }
 
-      // Preserve conversation context.
-
       const previousHistory =
         historyRef.current
           .slice(-12)
-          .map((item) => ({
+          .map(item => ({
             role: item.role,
             content: item.content,
           }));
@@ -864,8 +998,6 @@ export default function Home() {
             sessionId:
               serverSessionRef.current,
 
-            // Send current manager preferences.
-
             settings: {
               ...callSettingsRef.current,
             },
@@ -886,8 +1018,6 @@ export default function Home() {
           "AI response failed."
         );
       }
-
-      // Update backend tool results.
 
       processToolResults(aiData);
 
@@ -925,10 +1055,11 @@ export default function Home() {
       if (isCurrent(session)) {
         listen(session);
       }
+
     } catch (err) {
       if (!isCurrent(session)) return;
 
-      endCall();
+      endCall("error");
 
       setError(
         err.name === "AbortError"
@@ -936,6 +1067,7 @@ export default function Home() {
           : err.message ||
             "Something went wrong."
       );
+
     } finally {
       clearTimeout(requestTimeout);
 
@@ -1006,6 +1138,7 @@ export default function Home() {
 
             return;
           }
+
         } else {
           speechStartedAt = null;
         }
@@ -1044,8 +1177,6 @@ export default function Home() {
       const utterance =
         new SpeechSynthesisUtterance(text);
 
-      // Detect Hindi and Hinglish responses.
-
       const isHindi =
         /[\u0900-\u097F]/.test(text);
 
@@ -1073,12 +1204,9 @@ export default function Home() {
         isHindi ? "hi" : "en";
 
       const selectedVoice = voices.find(
-        (voice) =>
+        voice =>
           voice.voiceURI === currentSettings.voice
       );
-
-      // Only use the selected voice if it
-      // supports the current response language.
 
       const compatibleVoice =
         selectedVoice &&
@@ -1088,15 +1216,13 @@ export default function Home() {
           ? selectedVoice
           : null;
 
-      // Automatic language-compatible fallback.
-
       const fallbackVoice =
         voices.find(
-          (voice) =>
+          voice =>
             voice.lang.toLowerCase() ===
             utterance.lang.toLowerCase()
         ) ||
-        voices.find((voice) =>
+        voices.find(voice =>
           voice.lang
             .toLowerCase()
             .startsWith(languagePrefix)
@@ -1162,11 +1288,20 @@ export default function Home() {
         // Measure end-to-end response latency.
 
         if (start !== null) {
-          setLatency(
-            Math.round(
-              performance.now() - start
-            )
+          const measuredLatency = Math.round(
+            performance.now() - start
           );
+
+          setLatency(measuredLatency);
+
+          // Store each measured latency
+          // for the completed call record.
+
+          if (callRef.current) {
+            callRef.current.latencies.push(
+              measuredLatency
+            );
+          }
         }
 
         // Allow customer interruptions.
@@ -1194,7 +1329,7 @@ export default function Home() {
         finish();
       };
 
-      utterance.onerror = (event) => {
+      utterance.onerror = event => {
         if (
           finished ||
           interruptedRef.current ||
@@ -1214,6 +1349,7 @@ export default function Home() {
 
       try {
         synthesis.speak(utterance);
+
       } catch (err) {
         finish(err);
       }
@@ -1358,7 +1494,7 @@ export default function Home() {
             <button
               className={styles.endButton}
               disabled={!active}
-              onClick={endCall}
+              onClick={() => endCall("ended")}
             >
               End Call
             </button>
@@ -1396,7 +1532,7 @@ export default function Home() {
               <strong>
                 {
                   messages.filter(
-                    (m) => m.role === "user"
+                    m => m.role === "user"
                   ).length
                 }
               </strong>
@@ -1437,6 +1573,11 @@ export default function Home() {
           <p className={styles.note}>
             You can interrupt Aria while
             she is speaking.
+          </p>
+
+          <p className={styles.note}>
+            Completed calls are saved locally.
+            Please use fictional demo information.
           </p>
         </div>
 
@@ -1700,7 +1841,7 @@ export default function Home() {
               </thead>
 
               <tbody>
-                {demoOrders.map((order) => (
+                {demoOrders.map(order => (
                   <tr key={order.orderId}>
                     <td>{order.orderId}</td>
 
@@ -1743,6 +1884,17 @@ export default function Home() {
         />
       )}
 
+      {/* =====================================
+          PERSISTENT CALL HISTORY
+          ===================================== */}
+
+      <CallHistory
+        records={callHistory}
+        error={historyError}
+        active={active}
+        onClear={handleClearHistory}
+      />
+
       {/* FOOTER */}
 
       <footer className={styles.footer}>
@@ -1752,6 +1904,7 @@ export default function Home() {
           English · Hindi · Hinglish
         </span>
       </footer>
+
     </main>
   );
 }

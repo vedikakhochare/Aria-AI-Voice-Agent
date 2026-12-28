@@ -1,7 +1,3 @@
-// ==========================================
-// ARIA STRUCTURED SPEECH NORMALIZATION
-// ==========================================
-
 const DIGIT_WORDS = {
   zero: "0",
   oh: "0",
@@ -27,23 +23,23 @@ const DIGIT_WORDS = {
   "सात": "7",
   "आठ": "8",
   "नौ": "9",
-};
 
-// ==========================================
-// NORMALIZE DEVANAGARI DIGITS
-// ==========================================
+  ek: "1",
+  teen: "3",
+  chaar: "4",
+  paanch: "5",
+  che: "6",
+  saat: "7",
+  aath: "8",
+  nau: "9",
+};
 
 export function normalizeDigits(value) {
   return String(value ?? "").replace(
     /[०-९]/g,
-    (digit) =>
-      String(digit.charCodeAt(0) - 0x0966)
+    digit => String(digit.charCodeAt(0) - 0x0966)
   );
 }
-
-// ==========================================
-// CONVERT SPOKEN DIGITS
-// ==========================================
 
 export function extractSpokenDigits(value) {
   const cleaned = normalizeDigits(value)
@@ -75,17 +71,13 @@ export function extractSpokenDigits(value) {
       continue;
     }
 
-    // Do not guess unknown or ambiguous words.
+    // Never guess unclear digits.
 
     return null;
   }
 
   return digits;
 }
-
-// ==========================================
-// NORMALIZE ORDER ID
-// ==========================================
 
 export function normalizeOrderId(
   value,
@@ -98,29 +90,46 @@ export function normalizeOrderId(
     .replace(/[.!?।]+$/g, "")
     .trim();
 
-  // Remove common introductory phrases.
-
   text = text.replace(
     /^(?:my\s+)?order\s*(?:id|number)?\s*(?:is\s+)?[:\-]?\s*/i,
     ""
   );
 
-  // Recognize common Deepgram variations:
-  // ORD, O R D, RD, ORD dash.
+  text = text.replace(
+    /^(?:मेरा\s+)?ऑर्डर\s*(?:आईडी|नंबर)?\s*/,
+    ""
+  );
 
-  const prefix =
-    /^(?:o[\s.]*r[\s.]*d|r[\s.]*d)(?=\s|[-:\d]|$)/i;
+  text = text.replace(
+    /\s+(?:hai|है)$/i,
+    ""
+  );
 
-  const hasPrefix = prefix.test(text);
+  const fullPrefix =
+    /^(?:o[\s.]*r[\s.]*d)(?=\s|[-:\d]|$)/i;
 
-  if (hasPrefix) {
-    text = text
-      .replace(prefix, "")
-      .replace(/^\s*(?:dash|hyphen)\s*/i, "")
-      .replace(/^[\s:-]+/, "");
+  const partialPrefix =
+    /^(?:r[\s.]*d)(?=\s|[-:\d]|$)/i;
+
+  if (fullPrefix.test(text)) {
+    text = text.replace(fullPrefix, "");
+
+  } else if (
+    allowBareNumber &&
+    partialPrefix.test(text)
+  ) {
+    text = text.replace(partialPrefix, "");
+
   } else if (!allowBareNumber) {
     return null;
   }
+
+  text = text
+    .replace(
+      /^\s*(?:dash|hyphen|डैश)\s*/i,
+      ""
+    )
+    .replace(/^[\s:-]+/, "");
 
   const digits = extractSpokenDigits(text);
 
@@ -130,10 +139,6 @@ export function normalizeOrderId(
 
   return `ORD-${digits}`;
 }
-
-// ==========================================
-// NORMALIZE PHONE VERIFICATION DIGITS
-// ==========================================
 
 export function normalizePhoneLast4(value) {
   let text = normalizeDigits(value)
@@ -150,6 +155,16 @@ export function normalizePhoneLast4(value) {
     ""
   );
 
+  text = text.replace(
+    /^(?:मेरे\s+)?(?:फोन\s+के\s+)?(?:आखिरी|अंतिम)\s+चार\s+(?:अंक|डिजिट)\s*/,
+    ""
+  );
+
+  text = text.replace(
+    /\s+(?:hai|hain|है|हैं)[.!?।]*$/i,
+    ""
+  );
+
   const digits = extractSpokenDigits(text);
 
   if (!digits || !/^\d{4}$/.test(digits)) {
@@ -159,21 +174,65 @@ export function normalizePhoneLast4(value) {
   return digits;
 }
 
-// ==========================================
-// DETECT EXPECTED CREDENTIAL
-// ==========================================
+export function normalizeConfirmation(value) {
+  return String(value ?? "")
+    .toLowerCase()
+    .replace(/[.,!?।]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function isYes(value) {
+  const text = normalizeConfirmation(value);
+
+  return new Set([
+    "yes",
+    "yes please",
+    "yes cancel it",
+    "yes cancel my order",
+    "yes cancel the order",
+    "confirm",
+    "i confirm",
+    "please cancel it",
+    "cancel it",
+    "haan",
+    "han",
+    "ji haan",
+    "haan cancel kar do",
+    "हाँ",
+    "हां",
+    "जी हाँ",
+    "जी हां",
+    "हाँ कैंसल कर दो",
+    "हां कैंसल कर दो",
+    "हाँ cancel कर दो",
+    "हां cancel कर दो",
+    "हाँ कैंसल कर दीजिए",
+    "हाँ रद्द कर दीजिए",
+  ]).has(text);
+}
+
+export function isNo(value) {
+  const text = normalizeConfirmation(value);
+
+  return /^(no|no thanks|no thank you|no please|don't cancel|do not cancel|never mind|nevermind|stop|leave it|nahi|nahin|नहीं|नही|मत करो|कैंसल मत करो|रद्द मत करो)$/.test(
+    text
+  );
+}
+
+// Retained for compatibility with callHistory.js.
 
 export function getCredentialContext(history = []) {
   const lastAssistant = [...history]
     .reverse()
-    .find((entry) => entry.role === "assistant");
+    .find(entry => entry.role === "assistant");
 
   const text = String(
     lastAssistant?.content || ""
   ).toLowerCase();
 
   const asksQuestion =
-    /[?？]|please|provide|share|tell|repeat|बताइ|दीजिए|बताएं|बता सकते|साझा|कृपया/.test(
+    /[?？]|please|provide|share|tell|repeat|बताइ|दीजिए|बताएं|कृपया/.test(
       text
     );
 
@@ -186,7 +245,7 @@ export function getCredentialContext(history = []) {
 
   return {
     expectsOrder:
-      /order\s*(?:id|number)|ऑर्डर\s*(?:आईडी|नंबर|संख्या)|order\s*आईडी/.test(
+      /order\s*(?:id|number)|ऑर्डर\s*(?:आईडी|नंबर)|order\s*आईडी/.test(
         text
       ),
 
@@ -197,30 +256,13 @@ export function getCredentialContext(history = []) {
   };
 }
 
-// ==========================================
-// NORMALIZE CURRENT CUSTOMER MESSAGE
-// ==========================================
-
 export function normalizeCustomerMessage(
   message,
   history = []
 ) {
   const original = String(message ?? "").trim();
 
-  const context =
-    getCredentialContext(history);
-
-  // Only repair credentials when the assistant
-  // is collecting order verification details.
-
-  if (
-    !context.expectsOrder &&
-    !context.expectsPhone
-  ) {
-    return original;
-  }
-
-  // Try order ID normalization.
+  const context = getCredentialContext(history);
 
   if (context.expectsOrder) {
     const orderId = normalizeOrderId(
@@ -228,31 +270,17 @@ export function normalizeCustomerMessage(
       true
     );
 
-    if (orderId) {
-      return orderId;
-    }
+    if (orderId) return orderId;
   }
-
-  // Try phone digit normalization.
 
   if (context.expectsPhone) {
-    const phoneLast4 =
-      normalizePhoneLast4(original);
+    const phone = normalizePhoneLast4(original);
 
-    if (phoneLast4) {
-      return phoneLast4;
-    }
+    if (phone) return phone;
   }
-
-  // Preserve ordinary conversation and
-  // ambiguous credentials without guessing.
 
   return original;
 }
-
-// ==========================================
-// NORMALIZE CONVERSATION HISTORY
-// ==========================================
 
 export function normalizeConversationHistory(
   history = []
@@ -260,20 +288,17 @@ export function normalizeConversationHistory(
   const normalized = [];
 
   for (const entry of history) {
-    if (entry.role === "user") {
-      normalized.push({
-        ...entry,
+    normalized.push({
+      ...entry,
 
-        content: normalizeCustomerMessage(
-          entry.content,
-          normalized
-        ),
-      });
-    } else {
-      normalized.push({
-        ...entry,
-      });
-    }
+      content:
+        entry.role === "user"
+          ? normalizeCustomerMessage(
+              entry.content,
+              normalized
+            )
+          : entry.content,
+    });
   }
 
   return normalized;
