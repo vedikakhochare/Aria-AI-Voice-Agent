@@ -20,16 +20,25 @@ import {
 } from "../lib/voiceSettings";
 
 // ==========================================
-// CONFIGURATION
+// AUDIO CONFIGURATION
 // ==========================================
 
-const SILENCE_DURATION = 700;
-const SPEECH_THRESHOLD = 0.018;
-const MAX_RECORDING_TIME = 20000;
+const SILENCE_DURATION = 900;
+const SPEECH_THRESHOLD = 0.012;
+const MAX_RECORDING_TIME = 25000;
+
+const INACTIVITY_TIMEOUT = 12000;
+const MIN_SPEECH_DURATION = 60;
 
 const BARGE_IN_THRESHOLD = 0.045;
-const BARGE_IN_DURATION = 200;
-const BARGE_IN_GRACE_PERIOD = 350;
+const BARGE_IN_DURATION = 250;
+const BARGE_IN_GRACE_PERIOD = 500;
+
+const DEBUG_AUDIO = true;
+
+// ==========================================
+// MULTILINGUAL GREETINGS
+// ==========================================
 
 const GREETINGS = {
   Auto: "Hello! Welcome to Aura Skincare. I'm Aria. How can I help you today?",
@@ -42,12 +51,35 @@ const GREETINGS = {
 };
 
 // ==========================================
+// MULTILINGUAL SILENCE PROMPTS
+// ==========================================
+
+const SILENCE_PROMPTS = {
+  English: {
+    check: "Are you still there? I'm here if you need any help.",
+    goodbye: "It seems you're unavailable right now. Thank you for contacting Aura Skincare. Have a lovely day!",
+  },
+
+  Hindi: {
+    check: "क्या आप अभी भी कॉल पर हैं? अगर आपको मदद चाहिए तो बताइए।",
+    goodbye: "लगता है आप अभी उपलब्ध नहीं हैं। ऑरा स्किनकेयर से संपर्क करने के लिए धन्यवाद। आपका दिन शुभ हो!",
+  },
+
+  Hinglish: {
+    check: "क्या आप अभी भी call पर हैं? अगर आपको कोई help चाहिए तो बताइए।",
+    goodbye: "लगता है आप अभी available नहीं हैं। Aura Skincare से संपर्क करने के लिए धन्यवाद। आपका दिन अच्छा हो!",
+  },
+};
+
+// ==========================================
 // MAIN COMPONENT
 // ==========================================
 
 export default function Home() {
 
-  // Voice conversation states
+  // ========================================
+  // VOICE CONVERSATION STATES
+  // ========================================
 
   const [active, setActive] = useState(false);
   const [status, setStatus] = useState("Ready");
@@ -56,14 +88,18 @@ export default function Home() {
   const [error, setError] = useState("");
   const [level, setLevel] = useState(0);
 
-  // Persistent call history
+  // ========================================
+  // PERSISTENT CALL HISTORY
+  // ========================================
 
   const [callHistory, setCallHistory] = useState([]);
   const [historyError, setHistoryError] = useState("");
 
   const callRef = useRef(null);
 
-  // Manager settings
+  // ========================================
+  // MANAGER SETTINGS
+  // ========================================
 
   const [voiceSettings, setVoiceSettings] = useState({
     ...DEFAULT_SETTINGS,
@@ -79,7 +115,9 @@ export default function Home() {
     ...DEFAULT_SETTINGS,
   });
 
-  // Order management states
+  // ========================================
+  // ORDER MANAGEMENT
+  // ========================================
 
   const [toolEvents, setToolEvents] = useState([]);
   const [verifiedOrder, setVerifiedOrder] = useState(null);
@@ -89,13 +127,20 @@ export default function Home() {
   const [demoError, setDemoError] = useState("");
   const [resetting, setResetting] = useState(false);
 
-  // Session references
+  // ========================================
+  // SESSION REFERENCES
+  // ========================================
 
   const serverSessionRef = useRef(null);
   const activeRef = useRef(false);
   const sessionRef = useRef(0);
 
-  // Audio references
+  const closingRef = useRef(false);
+  const processingRef = useRef(false);
+
+  // ========================================
+  // AUDIO REFERENCES
+  // ========================================
 
   const streamRef = useRef(null);
   const contextRef = useRef(null);
@@ -112,9 +157,21 @@ export default function Home() {
   const interruptedRef = useRef(false);
   const lastSpeechEndRef = useRef(null);
 
-  // ==========================================
+  // ========================================
+  // SILENCE MANAGEMENT
+  // ========================================
+
+  const silenceCountRef = useRef(0);
+  const inactivityStartedRef = useRef(null);
+  const currentLanguageRef = useRef("English");
+
+  // Audio debugging reference
+
+  const lastDebugTimeRef = useRef(0);
+
+  // ========================================
   // SESSION VALIDATION
-  // ==========================================
+  // ========================================
 
   function isCurrent(session) {
     return (
@@ -123,9 +180,9 @@ export default function Home() {
     );
   }
 
-  // ==========================================
+  // ========================================
   // INITIALIZATION
-  // ==========================================
+  // ========================================
 
   useEffect(() => {
     const savedSettings = loadSettings();
@@ -162,9 +219,9 @@ export default function Home() {
     };
   }, []);
 
-  // ==========================================
+  // ========================================
   // MANAGER SETTINGS
-  // ==========================================
+  // ========================================
 
   function handleSettingsChange(updatedSettings) {
     const validated = sanitizeSettings({
@@ -173,9 +230,6 @@ export default function Home() {
     });
 
     if (activeRef.current) {
-      // Only speed and tone can change
-      // during an active call.
-
       callSettingsRef.current = {
         ...callSettingsRef.current,
         speed: validated.speed,
@@ -196,21 +250,18 @@ export default function Home() {
     });
   }
 
-  // ==========================================
+  // ========================================
   // CALL HISTORY MANAGEMENT
-  // ==========================================
+  // ========================================
 
   function finalizeCallRecord(reason = "ended") {
     const currentCall = callRef.current;
 
     if (!currentCall) return;
 
-    // Prevent duplicate call records.
+    // Prevent duplicate records.
 
     callRef.current = null;
-
-    // Do not save failed connection attempts
-    // that never produced a conversation.
 
     if (historyRef.current.length === 0) {
       return;
@@ -255,9 +306,9 @@ export default function Home() {
     }
   }
 
-  // ==========================================
+  // ========================================
   // DEMO ORDER MANAGEMENT
-  // ==========================================
+  // ========================================
 
   async function loadDemoOrders() {
     try {
@@ -315,7 +366,13 @@ export default function Home() {
       serverSessionRef.current = null;
       callRef.current = null;
 
-      // Saved call history is preserved.
+      closingRef.current = false;
+      processingRef.current = false;
+
+      silenceCountRef.current = 0;
+      inactivityStartedRef.current = null;
+
+      lastDebugTimeRef.current = 0;
 
       await loadDemoOrders();
 
@@ -327,9 +384,9 @@ export default function Home() {
     }
   }
 
-  // ==========================================
+  // ========================================
   // SERVER SESSION CLEANUP
-  // ==========================================
+  // ========================================
 
   function closeServerSession() {
     const sessionId = serverSessionRef.current;
@@ -353,9 +410,9 @@ export default function Home() {
     }
   }
 
-  // ==========================================
+  // ========================================
   // RESOURCE CLEANUP
-  // ==========================================
+  // ========================================
 
   function releaseResources() {
     closeServerSession();
@@ -384,7 +441,11 @@ export default function Home() {
       if (
         recorderRef.current.state !== "inactive"
       ) {
-        recorderRef.current.stop();
+        try {
+          recorderRef.current.stop();
+        } catch {
+          // Recorder may already have stopped.
+        }
       }
     }
 
@@ -406,11 +467,22 @@ export default function Home() {
 
     interruptedRef.current = false;
     lastSpeechEndRef.current = null;
+
+    processingRef.current = false;
+
+    silenceCountRef.current = 0;
+    inactivityStartedRef.current = null;
+
+    lastDebugTimeRef.current = 0;
+
+    if (DEBUG_AUDIO) {
+      console.log("[Aria] Audio resources released.");
+    }
   }
 
-  // ==========================================
+  // ========================================
   // CONVERSATION MEMORY
-  // ==========================================
+  // ========================================
 
   function addMessage(role, content) {
     const now = new Date();
@@ -436,9 +508,9 @@ export default function Home() {
     setMessages([...historyRef.current]);
   }
 
-  // ==========================================
+  // ========================================
   // START CALL
-  // ==========================================
+  // ========================================
 
   async function startCall() {
     if (
@@ -457,7 +529,8 @@ export default function Home() {
 
     const session = ++sessionRef.current;
 
-    // Create a unique structured call session.
+    closingRef.current = false;
+    processingRef.current = false;
 
     callRef.current = {
       id: crypto.randomUUID(),
@@ -486,8 +559,6 @@ export default function Home() {
     setLevel(0);
     setStatus("Connecting");
 
-    // Reset order management state.
-
     setToolEvents([]);
     setVerifiedOrder(null);
     setSessionRecord(null);
@@ -498,6 +569,16 @@ export default function Home() {
 
     interruptedRef.current = false;
     lastSpeechEndRef.current = null;
+
+    silenceCountRef.current = 0;
+    inactivityStartedRef.current = null;
+
+    lastDebugTimeRef.current = 0;
+
+    currentLanguageRef.current =
+      callSettingsRef.current.language === "Auto"
+        ? "English"
+        : callSettingsRef.current.language;
 
     try {
       if (!window.speechSynthesis) {
@@ -518,12 +599,17 @@ export default function Home() {
         );
       }
 
+      // ====================================
+      // RESTORED MICROPHONE SENSITIVITY
+      // ====================================
+
       const stream =
         await navigator.mediaDevices.getUserMedia({
           audio: {
             echoCancellation: true,
             noiseSuppression: true,
             autoGainControl: true,
+            channelCount: 1,
           },
         });
 
@@ -536,6 +622,22 @@ export default function Home() {
       }
 
       streamRef.current = stream;
+
+      if (DEBUG_AUDIO) {
+        const track = stream.getAudioTracks()[0];
+
+        console.log("[Aria] Microphone connected.", {
+          enabled: track?.enabled,
+          muted: track?.muted,
+          readyState: track?.readyState,
+          autoGainControl:
+            track?.getSettings()?.autoGainControl,
+          echoCancellation:
+            track?.getSettings()?.echoCancellation,
+          noiseSuppression:
+            track?.getSettings()?.noiseSuppression,
+        });
+      }
 
       const AudioContextClass =
         window.AudioContext ||
@@ -567,8 +669,12 @@ export default function Home() {
 
       analyserRef.current = analyser;
 
-      // Select greeting according to manager
-      // language preferences.
+      if (DEBUG_AUDIO) {
+        console.log("[Aria] Audio context:", {
+          state: context.state,
+          sampleRate: context.sampleRate,
+        });
+      }
 
       const greeting =
         GREETINGS[
@@ -579,7 +685,12 @@ export default function Home() {
 
       await speak(greeting, session);
 
-      if (isCurrent(session)) {
+      if (
+        isCurrent(session) &&
+        !closingRef.current
+      ) {
+        inactivityStartedRef.current = null;
+
         listen(session);
       }
 
@@ -594,18 +705,22 @@ export default function Home() {
     }
   }
 
-  // ==========================================
+  // ========================================
   // END CALL
-  // ==========================================
+  // ========================================
 
   function endCall(reason = "ended") {
     if (!activeRef.current) return;
+
+    closingRef.current = true;
 
     activeRef.current = false;
 
     sessionRef.current++;
 
-    // Save the call before clearing server state.
+    if (DEBUG_AUDIO) {
+      console.log("[Aria] Ending call:", reason);
+    }
 
     finalizeCallRecord(reason);
 
@@ -613,7 +728,19 @@ export default function Home() {
 
     setActive(false);
     setLevel(0);
-    setStatus("Call ended");
+
+    if (reason === "silence_timeout") {
+      setStatus("Call ended — inactivity");
+
+    } else if (reason === "customer_goodbye") {
+      setStatus("Call completed");
+
+    } else if (reason === "error") {
+      setStatus("Call interrupted");
+
+    } else {
+      setStatus("Call ended");
+    }
 
     setSessionRecord(previous =>
       previous
@@ -627,15 +754,171 @@ export default function Home() {
     loadDemoOrders();
   }
 
-  // ==========================================
+  // ========================================
+  // AUTOMATIC SILENCE HANDLING
+  // ========================================
+
+  async function handleInactivity(session) {
+    if (
+      !isCurrent(session) ||
+      closingRef.current
+    ) {
+      return;
+    }
+
+    const language =
+      currentLanguageRef.current || "English";
+
+    const prompts =
+      SILENCE_PROMPTS[language] ||
+      SILENCE_PROMPTS.English;
+
+    inactivityStartedRef.current = null;
+
+    try {
+      // First inactivity period.
+
+      if (silenceCountRef.current === 0) {
+        silenceCountRef.current = 1;
+
+        setStatus("Checking availability");
+
+        if (DEBUG_AUDIO) {
+          console.log(
+            "[Aria] First inactivity timeout."
+          );
+        }
+
+        addMessage(
+          "assistant",
+          prompts.check
+        );
+
+        await speak(
+          prompts.check,
+          session
+        );
+
+        if (
+          isCurrent(session) &&
+          !closingRef.current
+        ) {
+          inactivityStartedRef.current = null;
+
+          listen(session);
+        }
+
+        return;
+      }
+
+      // Second inactivity period.
+      // Lock the closing state.
+
+      closingRef.current = true;
+
+      setStatus("Closing call");
+
+      if (DEBUG_AUDIO) {
+        console.log(
+          "[Aria] Second inactivity timeout. Closing call."
+        );
+      }
+
+      cancelAnimationFrame(
+        frameRef.current
+      );
+
+      cancelAnimationFrame(
+        bargeFrameRef.current
+      );
+
+      frameRef.current = null;
+      bargeFrameRef.current = null;
+
+      addMessage(
+        "assistant",
+        prompts.goodbye
+      );
+
+      // Do not allow false interruptions
+      // to restart a closing call.
+
+      await speak(
+        prompts.goodbye,
+        session,
+        null,
+        false
+      );
+
+      if (isCurrent(session)) {
+        endCall("silence_timeout");
+      }
+
+    } catch (err) {
+      if (!isCurrent(session)) return;
+
+      endCall("error");
+
+      setError(
+        err.message ||
+          "Unable to complete the call."
+      );
+    }
+  }
+
+  // ========================================
+  // RESUME LISTENING
+  // ========================================
+
+  function resumeListening(session) {
+    if (!isCurrent(session)) return;
+
+    processingRef.current = false;
+
+    if (closingRef.current) return;
+
+    if (
+      inactivityStartedRef.current !== null &&
+      performance.now() -
+        inactivityStartedRef.current >=
+        INACTIVITY_TIMEOUT
+    ) {
+      handleInactivity(session);
+      return;
+    }
+
+    listen(session);
+  }
+
+  // ========================================
   // AUTOMATIC LISTENING
-  // ==========================================
+  // ========================================
 
   function listen(session) {
-    if (!isCurrent(session)) return;
+    if (
+      !isCurrent(session) ||
+      closingRef.current ||
+      processingRef.current
+    ) {
+      return;
+    }
+
+    // Prevent overlapping recordings.
+
+    if (
+      recorderRef.current &&
+      recorderRef.current.state !== "inactive"
+    ) {
+      return;
+    }
 
     setStatus("Listening");
     setLevel(0);
+
+    if (inactivityStartedRef.current === null) {
+      inactivityStartedRef.current =
+        performance.now();
+    }
 
     const stream = streamRef.current;
     const analyser = analyserRef.current;
@@ -674,10 +957,37 @@ export default function Home() {
     );
 
     let speechDetected = false;
-    let speechFrames = 0;
+    let speechStartedAt = null;
     let lastSpeechTime = 0;
 
+    let inactivityReached = false;
+    let stopping = false;
+
     const startedAt = performance.now();
+
+    // ======================================
+    // SAFE RECORDER STOP
+    // ======================================
+
+    function stopRecording() {
+      if (stopping) return;
+
+      stopping = true;
+
+      cancelAnimationFrame(
+        frameRef.current
+      );
+
+      frameRef.current = null;
+
+      if (recorder.state === "recording") {
+        recorder.stop();
+      }
+    }
+
+    // ======================================
+    // COLLECT AUDIO CHUNKS
+    // ======================================
 
     recorder.ondataavailable = event => {
       if (event.data.size > 0) {
@@ -685,17 +995,44 @@ export default function Home() {
       }
     };
 
-    recorder.onstop = async () => {
-      if (!isCurrent(session)) return;
+    // ======================================
+    // RECORDING COMPLETED
+    // ======================================
 
-      cancelAnimationFrame(frameRef.current);
+    recorder.onstop = async () => {
+      if (
+        !isCurrent(session) ||
+        closingRef.current
+      ) {
+        return;
+      }
+
+      cancelAnimationFrame(
+        frameRef.current
+      );
 
       frameRef.current = null;
 
+      if (recorderRef.current === recorder) {
+        recorderRef.current = null;
+      }
+
       setLevel(0);
 
+      if (inactivityReached) {
+        await handleInactivity(session);
+        return;
+      }
+
       if (!speechDetected) {
-        listen(session);
+        if (DEBUG_AUDIO) {
+          console.log(
+            "[Aria] Recording ended without detected speech."
+          );
+        }
+
+        resumeListening(session);
+
         return;
       }
 
@@ -705,15 +1042,32 @@ export default function Home() {
       });
 
       if (audio.size === 0) {
-        listen(session);
+        resumeListening(session);
         return;
       }
 
       lastSpeechEndRef.current =
-        lastSpeechTime;
+        lastSpeechTime || performance.now();
 
-      await processAudio(audio, session);
+      if (DEBUG_AUDIO) {
+        console.log("[Aria] Recording completed.", {
+          audioSize: audio.size,
+          mimeType: audio.type,
+          durationMs: Math.round(
+            performance.now() - startedAt
+          ),
+        });
+      }
+
+      await processAudio(
+        audio,
+        session
+      );
     };
+
+    // ======================================
+    // RECORDING ERROR
+    // ======================================
 
     recorder.onerror = () => {
       if (isCurrent(session)) {
@@ -728,6 +1082,12 @@ export default function Home() {
     try {
       recorder.start(250);
 
+      if (DEBUG_AUDIO) {
+        console.log(
+          "[Aria] Listening started."
+        );
+      }
+
     } catch {
       endCall("error");
 
@@ -738,18 +1098,30 @@ export default function Home() {
       return;
     }
 
-    // ========================================
-    // SILENCE DETECTION
-    // ========================================
+    // ======================================
+    // IMPROVED SPEECH DETECTION
+    // ======================================
 
     function detectSilence() {
-      if (!isCurrent(session)) return;
+      if (
+        !isCurrent(session) ||
+        closingRef.current ||
+        stopping
+      ) {
+        return;
+      }
 
-      analyser.getFloatTimeDomainData(samples);
+      analyser.getFloatTimeDomainData(
+        samples
+      );
 
       let sum = 0;
 
-      for (let i = 0; i < samples.length; i++) {
+      for (
+        let i = 0;
+        i < samples.length;
+        i++
+      ) {
         sum += samples[i] * samples[i];
       }
 
@@ -759,53 +1131,113 @@ export default function Home() {
 
       const now = performance.now();
 
-      setLevel(Math.min(rms * 6, 1));
+      setLevel(
+        Math.min(rms * 6, 1)
+      );
+
+      // ====================================
+      // RESTORED SENSITIVE SPEECH DETECTION
+      // ====================================
 
       if (rms > SPEECH_THRESHOLD) {
-        speechFrames++;
+        if (speechStartedAt === null) {
+          speechStartedAt = now;
+        }
 
-        if (speechFrames >= 3) {
+        if (
+          now - speechStartedAt >=
+          MIN_SPEECH_DURATION
+        ) {
+          if (!speechDetected && DEBUG_AUDIO) {
+            console.log(
+              "[Aria] Customer speech detected."
+            );
+          }
+
           speechDetected = true;
         }
 
-        if (speechDetected) {
-          lastSpeechTime = now;
-        }
+        lastSpeechTime = now;
 
       } else {
-        speechFrames = 0;
+        speechStartedAt = null;
       }
+
+      // ====================================
+      // MICROPHONE DIAGNOSTICS
+      // ====================================
+
+      // Limit logs to approximately
+      // two messages per second.
+
+      if (
+        DEBUG_AUDIO &&
+        now - lastDebugTimeRef.current >= 500
+      ) {
+        lastDebugTimeRef.current = now;
+
+        console.log("[Aria] Microphone RMS:", {
+          rms: Number(rms.toFixed(5)),
+          threshold: SPEECH_THRESHOLD,
+          speechDetected,
+          audioContextState:
+            contextRef.current?.state,
+        });
+      }
+
+      // Customer finished speaking.
 
       const silenceReached =
         speechDetected &&
         now - lastSpeechTime >=
           SILENCE_DURATION;
 
+      // No speech detected.
+
+      inactivityReached =
+        !speechDetected &&
+        speechStartedAt === null &&
+        inactivityStartedRef.current !== null &&
+        now - inactivityStartedRef.current >=
+          INACTIVITY_TIMEOUT;
+
+      // Maximum recording duration.
+
       const recordingLimitReached =
         now - startedAt >=
-        MAX_RECORDING_TIME;
+          MAX_RECORDING_TIME;
 
       if (
         silenceReached ||
+        inactivityReached ||
         recordingLimitReached
       ) {
-        if (recorder.state === "recording") {
-          recorder.stop();
+        if (DEBUG_AUDIO) {
+          console.log("[Aria] Recording stop:", {
+            silenceReached,
+            inactivityReached,
+            recordingLimitReached,
+            speechDetected,
+          });
         }
+
+        stopRecording();
 
         return;
       }
 
       frameRef.current =
-        requestAnimationFrame(detectSilence);
+        requestAnimationFrame(
+          detectSilence
+        );
     }
 
     detectSilence();
   }
 
-  // ==========================================
+  // ========================================
   // PROCESS TOOL RESULTS
-  // ==========================================
+  // ========================================
 
   function processToolResults(aiData) {
     if (aiData.sessionId) {
@@ -815,9 +1247,6 @@ export default function Home() {
 
     if (aiData.sessionRecord) {
       setSessionRecord(aiData.sessionRecord);
-
-      // Store latest server session state
-      // in the structured call record.
 
       if (callRef.current) {
         callRef.current.session = {
@@ -850,7 +1279,14 @@ export default function Home() {
       ...events,
     ]);
 
-    // Record actual backend tool executions.
+    if (
+      ["English", "Hindi", "Hinglish"].includes(
+        aiData.language
+      )
+    ) {
+      currentLanguageRef.current =
+        aiData.language;
+    }
 
     if (callRef.current) {
       callRef.current.events.push(...events);
@@ -893,12 +1329,20 @@ export default function Home() {
     }
   }
 
-  // ==========================================
+  // ========================================
   // SPEECH-TO-TEXT AND AI PROCESSING
-  // ==========================================
+  // ========================================
 
   async function processAudio(audio, session) {
-    if (!isCurrent(session)) return;
+    if (
+      !isCurrent(session) ||
+      closingRef.current ||
+      processingRef.current
+    ) {
+      return;
+    }
+
+    processingRef.current = true;
 
     setStatus("Understanding");
     setError("");
@@ -927,9 +1371,15 @@ export default function Home() {
           : "recording.webm"
       );
 
-      // --------------------------------------
+      // ====================================
       // DEEPGRAM SPEECH RECOGNITION
-      // --------------------------------------
+      // ====================================
+
+      if (DEBUG_AUDIO) {
+        console.log(
+          "[Aria] Sending audio to Deepgram."
+        );
+      }
 
       const sttResponse = await fetch(
         "/api/transcribe",
@@ -942,6 +1392,29 @@ export default function Home() {
 
       const sttData =
         await sttResponse.json();
+
+      // ====================================
+      // TRANSCRIPTION DIAGNOSTICS
+      // ====================================
+
+      if (DEBUG_AUDIO) {
+        console.log(
+          "[Aria] Transcription diagnostics:",
+          {
+            httpStatus: sttResponse.status,
+            audioSize: audio.size,
+            confidence: sttData.confidence,
+            accepted: sttData.accepted,
+            hasTranscript: Boolean(
+              sttData.transcript
+            ),
+            transcriptLength:
+              sttData.transcript?.length || 0,
+            responseTime:
+              sttData.responseTime,
+          }
+        );
+      }
 
       if (!isCurrent(session)) return;
 
@@ -961,9 +1434,27 @@ export default function Home() {
         !transcript ||
         sttData.accepted === false
       ) {
-        listen(session);
+        if (DEBUG_AUDIO) {
+          console.log(
+            "[Aria] Transcription rejected."
+          );
+        }
+
+        clearTimeout(requestTimeout);
+
+        resumeListening(session);
+
         return;
       }
+
+      // Valid speech resets inactivity.
+
+      silenceCountRef.current = 0;
+      inactivityStartedRef.current = null;
+
+      // ====================================
+      // CONVERSATION CONTEXT
+      // ====================================
 
       const previousHistory =
         historyRef.current
@@ -977,9 +1468,9 @@ export default function Home() {
 
       setStatus("Thinking");
 
-      // --------------------------------------
-      // GROQ CHAT AND TOOL CALLING
-      // --------------------------------------
+      // ====================================
+      // GROQ CHAT AND CONVERSATION ENGINE
+      // ====================================
 
       const aiResponse = await fetch(
         "/api/chat",
@@ -1021,8 +1512,22 @@ export default function Home() {
 
       processToolResults(aiData);
 
+      if (DEBUG_AUDIO) {
+        console.log("[Aria] AI response received.", {
+          accepted: aiData.accepted,
+          language: aiData.language,
+          endCallRequested:
+            aiData.endCallRequested,
+          responseTime:
+            aiData.responseTime,
+        });
+      }
+
       if (aiData.accepted === false) {
-        listen(session);
+        clearTimeout(requestTimeout);
+
+        resumeListening(session);
+
         return;
       }
 
@@ -1037,24 +1542,51 @@ export default function Home() {
 
       clearTimeout(requestTimeout);
 
+      silenceCountRef.current = 0;
+      inactivityStartedRef.current = null;
+
+      // ====================================
+      // AUTOMATIC GOODBYE HANDLING
+      // ====================================
+
+      const shouldEndCall =
+        aiData.endCallRequested === true;
+
+      if (shouldEndCall) {
+        closingRef.current = true;
+
+        setStatus("Closing call");
+      }
+
       addMessage(
         "assistant",
         aiData.reply
       );
 
-      // --------------------------------------
+      // ====================================
       // TEXT-TO-SPEECH
-      // --------------------------------------
+      // ====================================
 
       await speak(
         aiData.reply,
         session,
-        start
+        start,
+        !shouldEndCall
       );
 
-      if (isCurrent(session)) {
-        listen(session);
+      if (!isCurrent(session)) {
+        return;
       }
+
+      if (shouldEndCall) {
+        endCall("customer_goodbye");
+
+        return;
+      }
+
+      inactivityStartedRef.current = null;
+
+      resumeListening(session);
 
     } catch (err) {
       if (!isCurrent(session)) return;
@@ -1073,18 +1605,29 @@ export default function Home() {
 
       if (abortRef.current === controller) {
         abortRef.current = null;
+
+        if (isCurrent(session)) {
+          processingRef.current = false;
+        }
       }
     }
   }
 
-  // ==========================================
+  // ========================================
   // BARGE-IN / INTERRUPTION DETECTION
-  // ==========================================
+  // ========================================
 
   function monitorInterruption(
     session,
     onInterrupt
   ) {
+    if (
+      !isCurrent(session) ||
+      closingRef.current
+    ) {
+      return;
+    }
+
     const analyser = analyserRef.current;
 
     if (!analyser) return;
@@ -1103,13 +1646,24 @@ export default function Home() {
       performance.now();
 
     function detect() {
-      if (!isCurrent(session)) return;
+      if (
+        !isCurrent(session) ||
+        closingRef.current
+      ) {
+        return;
+      }
 
-      analyser.getFloatTimeDomainData(samples);
+      analyser.getFloatTimeDomainData(
+        samples
+      );
 
       let sum = 0;
 
-      for (let i = 0; i < samples.length; i++) {
+      for (
+        let i = 0;
+        i < samples.length;
+        i++
+      ) {
         sum += samples[i] * samples[i];
       }
 
@@ -1134,6 +1688,12 @@ export default function Home() {
           ) {
             interruptedRef.current = true;
 
+            if (DEBUG_AUDIO) {
+              console.log(
+                "[Aria] Interruption detected."
+              );
+            }
+
             onInterrupt();
 
             return;
@@ -1152,14 +1712,15 @@ export default function Home() {
       requestAnimationFrame(detect);
   }
 
-  // ==========================================
+  // ========================================
   // MULTILINGUAL TEXT-TO-SPEECH
-  // ==========================================
+  // ========================================
 
   function speak(
     text,
     session,
-    start = null
+    start = null,
+    allowInterruptions = true
   ) {
     return new Promise((resolve, reject) => {
       if (!isCurrent(session)) {
@@ -1167,7 +1728,11 @@ export default function Home() {
         return;
       }
 
-      setStatus("Speaking");
+      setStatus(
+        closingRef.current
+          ? "Closing call"
+          : "Speaking"
+      );
 
       interruptedRef.current = false;
 
@@ -1183,9 +1748,9 @@ export default function Home() {
       utterance.lang =
         isHindi ? "hi-IN" : "en-IN";
 
-      // --------------------------------------
+      // ====================================
       // LIVE MANAGER SPEAKING SPEED
-      // --------------------------------------
+      // ====================================
 
       const currentSettings =
         callSettingsRef.current;
@@ -1194,9 +1759,9 @@ export default function Home() {
       utterance.pitch = 1.0;
       utterance.volume = 1.0;
 
-      // --------------------------------------
+      // ====================================
       // MANAGER VOICE SELECTION
-      // --------------------------------------
+      // ====================================
 
       const voices = synthesis.getVoices();
 
@@ -1235,9 +1800,9 @@ export default function Home() {
         utterance.voice = finalVoice;
       }
 
-      // --------------------------------------
+      // ====================================
       // SPEECH PLAYBACK MANAGEMENT
-      // --------------------------------------
+      // ====================================
 
       let finished = false;
 
@@ -1277,12 +1842,24 @@ export default function Home() {
         finish();
       };
 
+      // ====================================
+      // SPEECH STARTED
+      // ====================================
+
       utterance.onstart = () => {
         if (
           !isCurrent(session) ||
           finished
         ) {
           return;
+        }
+
+        if (DEBUG_AUDIO) {
+          console.log("[Aria] Speaking.", {
+            language: utterance.lang,
+            allowInterruptions,
+            closing: closingRef.current,
+          });
         }
 
         // Measure end-to-end response latency.
@@ -1294,9 +1871,6 @@ export default function Home() {
 
           setLatency(measuredLatency);
 
-          // Store each measured latency
-          // for the completed call record.
-
           if (callRef.current) {
             callRef.current.latencies.push(
               measuredLatency
@@ -1304,30 +1878,51 @@ export default function Home() {
           }
         }
 
-        // Allow customer interruptions.
+        // Allow normal conversation
+        // interruptions, but not final farewells.
 
-        monitorInterruption(
-          session,
-          () => {
-            if (
-              finished ||
-              !isCurrent(session)
-            ) {
-              return;
+        if (
+          allowInterruptions &&
+          !closingRef.current
+        ) {
+          monitorInterruption(
+            session,
+            () => {
+              if (
+                finished ||
+                !isCurrent(session) ||
+                closingRef.current
+              ) {
+                return;
+              }
+
+              setStatus("Interrupted");
+
+              finish();
+
+              synthesis.cancel();
             }
-
-            setStatus("Interrupted");
-
-            finish();
-
-            synthesis.cancel();
-          }
-        );
+          );
+        }
       };
+
+      // ====================================
+      // SPEECH COMPLETED
+      // ====================================
 
       utterance.onend = () => {
+        if (DEBUG_AUDIO) {
+          console.log(
+            "[Aria] Speech completed."
+          );
+        }
+
         finish();
       };
+
+      // ====================================
+      // SPEECH ERROR
+      // ====================================
 
       utterance.onerror = event => {
         if (
@@ -1356,9 +1951,9 @@ export default function Home() {
     });
   }
 
-  // ==========================================
+  // ========================================
   // TOOL STATUS LABEL
-  // ==========================================
+  // ========================================
 
   function getToolStatus(event) {
     if (event.result?.confirmationRequired) {
@@ -1382,9 +1977,9 @@ export default function Home() {
     return "Not completed";
   }
 
-  // ==========================================
+  // ========================================
   // USER INTERFACE
-  // ==========================================
+  // ========================================
 
   return (
     <main className={styles.main}>
@@ -1438,7 +2033,8 @@ export default function Home() {
                       height: `${
                         status === "Listening"
                           ? 12 + level * factor * 90
-                          : status === "Speaking"
+                          : status === "Speaking" ||
+                            status === "Closing call"
                           ? 20 + factor * 35
                           : 12 + factor * 15
                       }px`,
@@ -1571,8 +2167,13 @@ export default function Home() {
           </p>
 
           <p className={styles.note}>
-            You can interrupt Aria while
-            she is speaking.
+            You can interrupt Aria during
+            normal conversation.
+          </p>
+
+          <p className={styles.note}>
+            Unanswered calls are automatically
+            closed after an availability check.
           </p>
 
           <p className={styles.note}>

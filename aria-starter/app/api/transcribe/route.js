@@ -6,7 +6,7 @@ export const runtime = "nodejs";
 // CONFIGURATION
 // ==========================================
 
-const MIN_CONFIDENCE = 0.80;
+const MIN_CONFIDENCE = 0.75;
 const MAX_AUDIO_SIZE = 4000000;
 const REQUEST_TIMEOUT = 15000;
 

@@ -101,77 +101,119 @@ function resetWorkflow(state) {
 export function detectIntent(message) {
   const text = String(message || "")
     .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/\s+/g, " ")
     .trim();
 
-  // Explicit requests for a human representative.
+  const clean = text
+    .replace(/[.!?।]+$/g, "")
+    .trim();
+
+  // ========================================
+  // WITHDRAWAL OR CHANGE OF MIND
+  // ========================================
 
   if (
-    /(?:speak|talk|connect|transfer).*(?:human|person|representative|agent|manager)|human agent|real person|इंसान से बात|प्रतिनिधि से बात|agent se baat/.test(
-      text
-    )
-  ) {
-    return "human_support";
-  }
-
-  // Damaged product complaints.
-
-  if (
-    /(?:received|arrived|got|product|bottle|order|item).*(?:damaged|broken|leaking)|(?:damaged|broken|leaking).*(?:product|bottle|order|item)|टूटा हुआ|खराब प्रोडक्ट|टूटी हुई|damage ho/.test(
-      text
-    )
-  ) {
-    return "damaged_product";
-  }
-
-  const cancellation =
-    /cancel|cancellation|कैंसल|कैंसिल|रद्द/.test(
-      text
-    );
-
-  const generalQuestion =
-    /^(what|how|when|why|is it possible|can i|could i|am i allowed)|procedure|process|policy|steps|rules|कैसे|क्या प्रक्रिया|नियम|तरीका|kaise|kya process/.test(
-      text
-    );
-
-  // Asking HOW to cancel is not an action request.
-
-  if (cancellation && generalQuestion) {
-    return "cancellation_policy";
-  }
-
-  if (
-    cancellation &&
-    /don't cancel|do not cancel|not cancel|मत करो|मत करना/.test(
-      text
+    /don't cancel|do not cancel|never mind|nevermind|cancel mat|मत करो|मत करना|रद्द मत/.test(
+      clean
     )
   ) {
     return "withdraw";
   }
 
+  // ========================================
+  // GOODBYE
+  // ========================================
+
   if (
-    cancellation &&
-    /my order|this order|the order|order\s+id|ord[-\s]?\d|मेरा|अपना|ऑर्डर|mera|karna|kar do|cancel it/.test(
-      text
+    /^(bye|bye bye|goodbye|good bye|see you|see you later|that's all|that is all|that's all thanks|that's all thank you|nothing else|nothing else thanks|i'm done|i am done|thanks bye|thank you bye|thank you goodbye|have a nice day|have a good day|end the call|end call|hang up|अलविदा|बस इतना ही|बस धन्यवाद|फिर मिलेंगे|कॉल बंद करो|call end karo|bas itna hi)$/.test(
+      clean
     )
+  ) {
+    return "goodbye";
+  }
+
+  // ========================================
+  // HUMAN SUPPORT
+  // ========================================
+
+  if (
+    /(?:speak|talk|connect|transfer).*(?:human|person|representative|agent|manager)|human agent|real person|इंसान से बात|प्रतिनिधि से बात|agent se baat|human se baat/.test(
+      clean
+    )
+  ) {
+    return "human_support";
+  }
+
+  // ========================================
+  // DAMAGED PRODUCT COMPLAINT
+  // ========================================
+
+  const hypotheticalQuestion =
+    /^(what if|what happens if|if i receive|if my|suppose|अगर|यदि|agar)/.test(
+      clean
+    );
+
+  const actualDamageComplaint =
+    /(?:received|arrived|got|my product|my bottle|my order|my item).*(?:damaged|broken|leaking)|(?:damaged|broken|leaking).*(?:product|bottle|order|item)|टूटा हुआ|टूटी हुई|damage ho gaya|broken mila/.test(
+      clean
+    );
+
+  if (
+    actualDamageComplaint &&
+    !hypotheticalQuestion
+  ) {
+    return "damaged_product";
+  }
+
+  // ========================================
+  // CANCELLATION
+  // ========================================
+
+  const mentionsCancellation =
+    /cancel|cancellation|कैंसल|कैंसिल|रद्द/.test(
+      clean
+    );
+
+  const generalPolicyQuestion =
+    /^(what|how|when|why|is it possible|can i|could i|am i allowed)|procedure|process|policy|steps|rules|कैसे|क्या प्रक्रिया|नियम|तरीका|kaise|kya process/.test(
+      clean
+    );
+
+  if (
+    mentionsCancellation &&
+    generalPolicyQuestion
+  ) {
+    return "cancellation_policy";
+  }
+
+  const cancellationRequest =
+    /^(cancel|please cancel|i want to cancel|i would like to cancel|i need to cancel|can you cancel|could you cancel)|cancel kar do|cancel karna hai|कैंसल कर दो|रद्द कर दीजिए/.test(
+      clean
+    );
+
+  if (
+    mentionsCancellation &&
+    cancellationRequest
   ) {
     return "cancel_order";
   }
 
+  // ========================================
+  // ORDER TRACKING
+  // ========================================
+
   if (
-    /where is my order|track my order|track order|my order status|status of my order|when will my order|मेरा ऑर्डर कहाँ|मेरा ऑर्डर कब|mera order kaha|mera order kab/.test(
-      text
+    /where is my order|track my order|track order|my order status|status of my order|when will my order|has my order shipped|check my order|check order status|मेरा ऑर्डर कहाँ|मेरा ऑर्डर कब|mera order kaha|mera order kab|order track karo/.test(
+      clean
     )
   ) {
     return "track_order";
   }
 
-  if (
-    /^(bye|goodbye|that's all|that is all|nothing else|no thanks|no thank you|अलविदा|बस इतना ही)[.!?]*$/.test(
-      text
-    )
-  ) {
-    return "goodbye";
-  }
+  // ========================================
+  // GENERAL CONVERSATION
+  // ========================================
 
   return "general";
 }
