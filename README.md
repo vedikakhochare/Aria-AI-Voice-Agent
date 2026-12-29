@@ -623,9 +623,8 @@ This application is a functional technical assessment prototype rather than a pr
 
 ---
 
-## Assessment Information
+## Information
 
-- **Assessment:** Datastraw — Aria AI Voice Agent
 - **Brand:** Aura Skincare
 - **Make It Your Own:** Option A — Manager Dashboard
 - **Application Type:** Multilingual AI-powered voice customer support
@@ -635,15 +634,6 @@ This application is a functional technical assessment prototype rather than a pr
 
 ## Developer
 
-**Vedika Raju Khochare**
+**Vedika Khochare**
 
 B.Tech — Artificial Intelligence and Data Science
-
-Interested in artificial intelligence, generative AI, intelligent automation and practical AI-driven software development.
-
-- Portfolio: https://vedika-ai-lyart.vercel.app/
-- GitHub: https://github.com/vedikakhochare
-
----
-
-Built as part of the Datastraw technical assessment.
