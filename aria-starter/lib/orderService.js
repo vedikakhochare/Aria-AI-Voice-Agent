@@ -1,4 +1,9 @@
+import {
+  classifyConfirmation,
+} from "./inputNormalizer";
+
 import originalOrders from "../data/orders.json";
+
 import { randomUUID } from "node:crypto";
 
 // ==========================================
@@ -11,18 +16,30 @@ const database = globalThis.__ariaOrderDatabase ??= {
   handoffs: [],
 };
 
+// ==========================================
+// CONFIGURATION
+// ==========================================
+
 const SESSION_TIMEOUT = 30 * 60 * 1000;
+
 const CONFIRMATION_TIMEOUT = 2 * 60 * 1000;
+
+const MAX_VERIFICATION_ATTEMPTS = 3;
 
 // ==========================================
 // INPUT NORMALIZATION
 // ==========================================
 
 function normalizeDigits(value) {
-  return String(value ?? "").replace(
-    /[०-९]/g,
-    (digit) => String(digit.charCodeAt(0) - 0x0966)
-  );
+  return String(value ?? "")
+    .normalize("NFKC")
+    .replace(
+      /[०-९]/g,
+      digit =>
+        String(
+          digit.charCodeAt(0) - 0x0966
+        )
+    );
 }
 
 function normalizeOrderId(value) {
@@ -31,9 +48,12 @@ function normalizeOrderId(value) {
     .toUpperCase()
     .replace(/[\s-]/g, "");
 
-  const match = cleaned.match(/^(?:ORD)?(\d{3})$/);
+  const match =
+    cleaned.match(/^(?:ORD)?(\d{3})$/);
 
-  return match ? `ORD-${match[1]}` : "";
+  return match
+    ? `ORD-${match[1]}`
+    : "";
 }
 
 function normalizePhone(value) {
@@ -42,9 +62,20 @@ function normalizePhone(value) {
     .replace(/[\s-]/g, "");
 }
 
+// ==========================================
+// SAFE ORDER DATA
+// ==========================================
+
 function publicOrder(order) {
+  if (!order) return null;
+
   // Never expose phone verification digits.
-  const { phoneLast4, ...details } = order;
+
+  const {
+    phoneLast4,
+    ...details
+  } = order;
+
   return structuredClone(details);
 }
 
@@ -52,41 +83,87 @@ function publicOrder(order) {
 // SESSION MANAGEMENT
 // ==========================================
 
-export function createSession() {
+function removeExpiredSessions() {
   const now = Date.now();
 
-  // Remove expired sessions.
-
-  for (const [id, session] of database.sessions) {
+  for (
+    const [id, session]
+    of database.sessions
+  ) {
     if (session.expiresAt <= now) {
       database.sessions.delete(id);
     }
   }
+}
+
+export function createSession() {
+  removeExpiredSessions();
 
   const sessionId = randomUUID();
 
   database.sessions.set(sessionId, {
     verifiedOrderId: null,
+
     pendingCancellation: null,
+
     failedAttempts: 0,
+
+    verificationBlocked: false,
+
     toolsUsed: [],
-    expiresAt: now + SESSION_TIMEOUT,
+
+    expiresAt:
+      Date.now() + SESSION_TIMEOUT,
   });
 
   return sessionId;
 }
 
 function getSession(sessionId) {
-  const session = database.sessions.get(sessionId);
-
-  if (!session) return null;
-
-  if (session.expiresAt <= Date.now()) {
-    database.sessions.delete(sessionId);
+  if (
+    typeof sessionId !== "string" ||
+    !sessionId
+  ) {
     return null;
   }
 
-  session.expiresAt = Date.now() + SESSION_TIMEOUT;
+  const session =
+    database.sessions.get(sessionId);
+
+  if (!session) {
+    return null;
+  }
+
+  const now = Date.now();
+
+  if (session.expiresAt <= now) {
+    database.sessions.delete(sessionId);
+
+    return null;
+  }
+
+  session.expiresAt =
+    now + SESSION_TIMEOUT;
+
+  // Maintain compatibility with sessions
+  // created before this code update.
+
+  session.failedAttempts ??= 0;
+
+  session.verificationBlocked ??= false;
+
+  session.toolsUsed ??= [];
+
+  if (
+    session.failedAttempts >=
+    MAX_VERIFICATION_ATTEMPTS
+  ) {
+    session.verificationBlocked = true;
+
+    session.verifiedOrderId = null;
+
+    session.pendingCancellation = null;
+  }
 
   return session;
 }
@@ -96,7 +173,43 @@ export function endSession(sessionId) {
 }
 
 function recordTool(session, toolName) {
+  if (!session) return;
+
   session.toolsUsed.push(toolName);
+}
+
+// ==========================================
+// VERIFICATION HELPERS
+// ==========================================
+
+function clearVerification(session) {
+  if (!session) return;
+
+  session.verifiedOrderId = null;
+
+  session.pendingCancellation = null;
+}
+
+function verificationLimitResponse() {
+  return {
+    success: false,
+
+    code: "VERIFICATION_LIMIT",
+
+    message:
+      "Too many unsuccessful verification attempts. Please contact human support.",
+  };
+}
+
+function verificationRequiredResponse() {
+  return {
+    success: false,
+
+    code: "VERIFICATION_REQUIRED",
+
+    message:
+      "The customer must verify this order before proceeding.",
+  };
 }
 
 // ==========================================
@@ -108,71 +221,118 @@ export function getOrderDetails({
   orderId,
   phoneLast4,
 }) {
-  const session = getSession(sessionId);
+  const session =
+    getSession(sessionId);
 
   if (!session) {
     return {
       success: false,
+
       code: "INVALID_SESSION",
-      message: "Please start a new call.",
+
+      message:
+        "Please start a new call.",
     };
   }
 
-  recordTool(session, "get_order_details");
+  recordTool(
+    session,
+    "get_order_details"
+  );
 
-  const normalizedId = normalizeOrderId(orderId);
-  const normalizedPhone = normalizePhone(phoneLast4);
+  // Never reuse previous verification
+  // when a new verification attempt begins.
 
-  // Clear previous verification before a new attempt.
+  clearVerification(session);
 
-  session.verifiedOrderId = null;
-  session.pendingCancellation = null;
+  // Authentication limits cannot be
+  // bypassed by changing the order ID.
 
-  if (!normalizedId || !/^\d{4}$/.test(normalizedPhone)) {
+  if (
+    session.verificationBlocked ||
+    session.failedAttempts >=
+      MAX_VERIFICATION_ATTEMPTS
+  ) {
+    session.verificationBlocked = true;
+
+    return verificationLimitResponse();
+  }
+
+  const normalizedId =
+    normalizeOrderId(orderId);
+
+  const normalizedPhone =
+    normalizePhone(phoneLast4);
+
+  // Incomplete or malformed speech
+  // is not an authentication failure.
+
+  if (
+    !normalizedId ||
+    !/^\d{4}$/.test(normalizedPhone)
+  ) {
     return {
       success: false,
+
       code: "MISSING_DETAILS",
+
       message:
         "Please provide a valid order ID and the last four digits of your phone number.",
     };
   }
 
-  if (session.failedAttempts >= 5) {
-    return {
-      success: false,
-      code: "VERIFICATION_LIMIT",
-      message:
-        "Too many unsuccessful verification attempts. Please contact human support.",
-    };
-  }
+  const order =
+    database.orders.find(
+      entry =>
+        entry.orderId === normalizedId &&
+        String(entry.phoneLast4) ===
+          normalizedPhone
+    );
 
-  const order = database.orders.find(
-    (entry) =>
-      entry.orderId === normalizedId &&
-      entry.phoneLast4 === normalizedPhone
-  );
-
-  // Use the same error for incorrect ID and phone digits.
+  // Use the same error for incorrect
+  // order IDs and phone verification digits.
 
   if (!order) {
     session.failedAttempts += 1;
 
+    if (
+      session.failedAttempts >=
+      MAX_VERIFICATION_ATTEMPTS
+    ) {
+      session.verificationBlocked = true;
+
+      clearVerification(session);
+
+      return verificationLimitResponse();
+    }
+
     return {
       success: false,
+
       code: "VERIFICATION_FAILED",
+
       message:
         "The order ID and phone digits could not be verified. Please check and try again.",
     };
   }
 
-  session.verifiedOrderId = order.orderId;
+  // Successful verification.
+
+  session.verifiedOrderId =
+    order.orderId;
+
   session.failedAttempts = 0;
 
   return {
     success: true,
+
     customerVerified: true,
-    order: publicOrder(order),
-    canCancel: order.status === "Processing",
+
+    order:
+      publicOrder(order),
+
+    canCancel:
+      order.status === "Processing",
   };
 }
 
@@ -181,18 +341,31 @@ export function getOrderDetails({
 // ==========================================
 
 export function getVerifiedOrder(sessionId) {
-  const session = getSession(sessionId);
+  const session =
+    getSession(sessionId);
 
-  if (!session?.verifiedOrderId) {
+  if (
+    !session ||
+    session.verificationBlocked ||
+    !session.verifiedOrderId
+  ) {
     return null;
   }
 
-  const order = database.orders.find(
-    (entry) =>
-      entry.orderId === session.verifiedOrderId
-  );
+  const order =
+    database.orders.find(
+      entry =>
+        entry.orderId ===
+        session.verifiedOrderId
+    );
 
-  return order ? publicOrder(order) : null;
+  if (!order) {
+    clearVerification(session);
+
+    return null;
+  }
+
+  return publicOrder(order);
 }
 
 // ==========================================
@@ -200,6 +373,10 @@ export function getVerifiedOrder(sessionId) {
 // ==========================================
 
 function cancellationPolicy(order) {
+  if (!order) {
+    return "Unable to locate the order.";
+  }
+
   if (order.status === "Processing") {
     return null;
   }
@@ -226,6 +403,46 @@ function cancellationPolicy(order) {
 }
 
 // ==========================================
+// PENDING CANCELLATION HELPERS
+// ==========================================
+
+function getPendingCancellation(session) {
+  if (!session?.pendingCancellation) {
+    return null;
+  }
+
+  const pending =
+    session.pendingCancellation;
+
+  if (
+    pending.expiresAt <= Date.now() ||
+    pending.orderId !==
+      session.verifiedOrderId ||
+    session.verificationBlocked
+  ) {
+    session.pendingCancellation = null;
+
+    return null;
+  }
+
+  return pending;
+}
+
+export function clearPendingCancellation(
+  sessionId
+) {
+  // Do not extend the session lifetime
+  // merely because an old workflow is cleared.
+
+  const session =
+    database.sessions.get(sessionId);
+
+  if (session) {
+    session.pendingCancellation = null;
+  }
+}
+
+// ==========================================
 // PREPARE CANCELLATION
 // ==========================================
 
@@ -233,58 +450,113 @@ export function requestCancellation({
   sessionId,
   orderId,
 }) {
-  const session = getSession(sessionId);
-  const normalizedId = normalizeOrderId(orderId);
+  const session =
+    getSession(sessionId);
+
+  const normalizedId =
+    normalizeOrderId(orderId);
+
+  if (!session) {
+    return {
+      success: false,
+
+      code: "INVALID_SESSION",
+
+      message:
+        "Please start a new call.",
+    };
+  }
+
+  if (session.verificationBlocked) {
+    return verificationLimitResponse();
+  }
 
   if (
-    !session ||
     !normalizedId ||
     session.verifiedOrderId !== normalizedId
   ) {
-    return {
-      success: false,
-      code: "VERIFICATION_REQUIRED",
-      message:
-        "The customer must verify this order before cancellation.",
-    };
+    session.pendingCancellation = null;
+
+    return verificationRequiredResponse();
   }
 
-  session.pendingCancellation = null;
-
-  const order = database.orders.find(
-    (entry) => entry.orderId === normalizedId
-  );
+  const order =
+    database.orders.find(
+      entry =>
+        entry.orderId === normalizedId
+    );
 
   if (!order) {
+    session.pendingCancellation = null;
+
     return {
       success: false,
+
       code: "ORDER_NOT_FOUND",
-      message: "Unable to locate the order.",
+
+      message:
+        "Unable to locate the order.",
     };
   }
 
-  const policyError = cancellationPolicy(order);
+  const policyError =
+    cancellationPolicy(order);
 
   if (policyError) {
+    session.pendingCancellation = null;
+
     return {
       success: false,
-      code: "CANCELLATION_NOT_ALLOWED",
-      message: policyError,
-      status: order.status,
+
+      code:
+        "CANCELLATION_NOT_ALLOWED",
+
+      message:
+        policyError,
+
+      status:
+        order.status,
     };
   }
 
-  session.pendingCancellation = {
-    orderId: order.orderId,
-    expiresAt: Date.now() + CONFIRMATION_TIMEOUT,
-  };
+  // Preserve an existing valid confirmation
+  // request instead of creating duplicates.
+
+  const existingPending =
+    getPendingCancellation(session);
+
+  if (
+    !existingPending ||
+    existingPending.orderId !==
+      normalizedId
+  ) {
+    session.pendingCancellation = {
+      orderId:
+        order.orderId,
+
+      createdAt:
+        Date.now(),
+
+      expiresAt:
+        Date.now() +
+        CONFIRMATION_TIMEOUT,
+    };
+  }
 
   return {
     success: true,
+
     confirmationRequired: true,
-    orderId: order.orderId,
-    item: order.item,
-    amount: order.amount,
+
+    orderId:
+      order.orderId,
+
+    item:
+      order.item,
+
+    amount:
+      order.amount,
+
     message:
       `Please confirm cancellation of ${order.orderId}, ` +
       `${order.item}, worth Rs. ${order.amount}.`,
@@ -296,46 +568,17 @@ export function requestCancellation({
 // ==========================================
 
 function isExplicitConfirmation(message) {
-  const normalized = String(message ?? "")
-    .toLowerCase()
-    .trim()
-    .replace(/[.,!?।]/g, "")
-    .replace(/\s+/g, " ");
-
-  const confirmations = new Set([
-    "yes",
-    "yes please",
-    "yes cancel it",
-    "yes cancel my order",
-    "yes cancel the order",
-    "confirm",
-    "i confirm",
-    "please cancel it",
-    "cancel it",
-    "haan",
-    "haan cancel kar do",
-    "ji haan",
-    "हाँ",
-    "हां",
-    "जी हाँ",
-    "जी हां",
-    "हाँ कैंसल कर दो",
-    "हां कैंसल कर दो",
-    "हाँ cancel कर दो",
-    "हां cancel कर दो",
-    "हाँ कैंसल कर दीजिए",
-    "हाँ रद्द कर दीजिए",
-  ]);
-
-  return confirmations.has(normalized);
+  return (
+    classifyConfirmation(message) ===
+    "yes"
+  );
 }
 
-export function clearPendingCancellation(sessionId) {
-  const session = getSession(sessionId);
-
-  if (session) {
-    session.pendingCancellation = null;
-  }
+function isExplicitRejection(message) {
+  return (
+    classifyConfirmation(message) ===
+    "no"
+  );
 }
 
 // ==========================================
@@ -347,92 +590,239 @@ export function cancelOrder({
   orderId,
   customerMessage,
 }) {
-  const session = getSession(sessionId);
-  const normalizedId = normalizeOrderId(orderId);
+  const session =
+    getSession(sessionId);
+
+  const normalizedId =
+    normalizeOrderId(orderId);
+
+  if (!session) {
+    return {
+      success: false,
+
+      code: "INVALID_SESSION",
+
+      message:
+        "Please start a new call.",
+    };
+  }
+
+  if (session.verificationBlocked) {
+    return verificationLimitResponse();
+  }
+
+  // The order must match the verified
+  // order associated with this session.
 
   if (
-    !session ||
     !normalizedId ||
-    session.verifiedOrderId !== normalizedId
+    session.verifiedOrderId !==
+      normalizedId
   ) {
-    return {
-      success: false,
-      code: "VERIFICATION_REQUIRED",
-      message: "Order verification is required.",
-    };
+    session.pendingCancellation = null;
+
+    return verificationRequiredResponse();
   }
 
-  recordTool(session, "cancel_order");
-
-  const order = database.orders.find(
-    (entry) => entry.orderId === normalizedId
+  recordTool(
+    session,
+    "cancel_order"
   );
 
+  const order =
+    database.orders.find(
+      entry =>
+        entry.orderId === normalizedId
+    );
+
   if (!order) {
+    session.pendingCancellation = null;
+
     return {
       success: false,
+
       code: "ORDER_NOT_FOUND",
-      message: "Unable to locate the order.",
+
+      message:
+        "Unable to locate the order.",
     };
   }
 
-  // Enforce the policy in actual backend code.
+  // ========================================
+  // PREVENT DUPLICATE CANCELLATION
+  // ========================================
 
-  const policyError = cancellationPolicy(order);
+  if (order.status === "Cancelled") {
+    session.pendingCancellation = null;
+
+    return {
+      success: false,
+
+      code: "ALREADY_CANCELLED",
+
+      status: order.status,
+
+      message:
+        "This order has already been cancelled.",
+    };
+  }
+
+  // ========================================
+  // RECHECK CANCELLATION POLICY
+  // ========================================
+
+  const policyError =
+    cancellationPolicy(order);
 
   if (policyError) {
     session.pendingCancellation = null;
 
     return {
       success: false,
-      code: "CANCELLATION_NOT_ALLOWED",
-      message: policyError,
+
+      code:
+        "CANCELLATION_NOT_ALLOWED",
+
+      message:
+        policyError,
+
+      status:
+        order.status,
     };
   }
 
-  const pending = session.pendingCancellation;
+  // ========================================
+  // VALIDATE PENDING CONFIRMATION
+  // ========================================
+
+  const pending =
+    session.pendingCancellation;
 
   if (
     !pending ||
-    pending.orderId !== normalizedId ||
+    pending.orderId !== normalizedId
+  ) {
+    session.pendingCancellation = null;
+
+    return {
+      success: false,
+
+      code:
+        "CONFIRMATION_REQUIRED",
+
+      message:
+        "Ask the customer to confirm this cancellation first.",
+    };
+  }
+
+  if (
     pending.expiresAt <= Date.now()
   ) {
     session.pendingCancellation = null;
 
     return {
       success: false,
-      code: "CONFIRMATION_REQUIRED",
+
+      code:
+        "CONFIRMATION_EXPIRED",
+
       message:
-        "Ask the customer to confirm this cancellation first.",
+        "The cancellation confirmation has expired. Please request a new confirmation.",
     };
   }
 
-  // The actual customer message must be supplied
-  // by the API route, not generated by the AI.
+  // ========================================
+  // HANDLE EXPLICIT REJECTION
+  // ========================================
 
-  if (!isExplicitConfirmation(customerMessage)) {
+  if (
+    isExplicitRejection(customerMessage)
+  ) {
     session.pendingCancellation = null;
 
     return {
       success: false,
-      code: "NOT_CONFIRMED",
+
+      code:
+        "CANCELLATION_WITHDRAWN",
+
       message:
-        "Cancellation was not explicitly confirmed.",
+        "The customer declined cancellation. The order has not been cancelled.",
     };
   }
 
-  // Update the actual demo database.
+  // ========================================
+  // HANDLE UNCLEAR CONFIRMATION
+  // ========================================
+
+  if (
+    !isExplicitConfirmation(
+      customerMessage
+    )
+  ) {
+    // Preserve the pending request.
+    //
+    // An unclear response must never
+    // cancel an order or force the
+    // customer to repeat verification.
+    //
+    // Examples:
+    // "S"
+    // "Okay"
+    // "Hmm"
+    // "To cancel"
+    //
+    // These are not explicit approval.
+
+    return {
+      success: false,
+
+      code: "NOT_CONFIRMED",
+
+      confirmationRequired: true,
+
+      orderId:
+        order.orderId,
+
+      message:
+        "Cancellation was not explicitly confirmed. Please ask the customer again.",
+    };
+  }
+
+  // ========================================
+  // EXECUTE CANCELLATION
+  // ========================================
+
+  // All required conditions have passed:
+  //
+  // 1. Valid session.
+  // 2. Customer verification.
+  // 3. Matching order ID.
+  // 4. Eligible order status.
+  // 5. Valid pending confirmation.
+  // 6. Explicit customer approval.
 
   order.status = "Cancelled";
-  order.notes = "Cancelled by customer through Aria.";
-  order.cancelledAt = new Date().toISOString();
+
+  order.notes =
+    "Cancelled by customer through Aria.";
+
+  order.cancelledAt =
+    new Date().toISOString();
+
+  // Consume the confirmation so that
+  // it cannot be reused.
 
   session.pendingCancellation = null;
 
   return {
     success: true,
+
     code: "ORDER_CANCELLED",
-    order: publicOrder(order),
+
+    order:
+      publicOrder(order),
+
     message:
       `Order ${order.orderId} has been successfully cancelled.`,
   };
@@ -447,39 +837,96 @@ export function transferToHuman({
   reason,
   summary,
 }) {
-  const session = getSession(sessionId);
+  const session =
+    getSession(sessionId);
 
   if (!session) {
     return {
       success: false,
+
       code: "INVALID_SESSION",
-      message: "Please start a new call.",
+
+      message:
+        "Please start a new call.",
     };
   }
 
-  recordTool(session, "transfer_to_human");
+  recordTool(
+    session,
+    "transfer_to_human"
+  );
 
-  const order = getVerifiedOrder(sessionId);
+  const order =
+    getVerifiedOrder(sessionId);
+
+  const safeReason = String(
+    reason ||
+    "Human support requested"
+  )
+    .replace(
+      /\b(?:\d[\s-]*){4,}\b/g,
+      "[Redacted digits]"
+    )
+    .slice(0, 300);
+
+  const safeSummary = String(
+    summary ||
+    "Customer requires assistance."
+  )
+    .replace(
+      /\b(?:\d[\s-]*){4,}\b/g,
+      "[Redacted digits]"
+    )
+    .slice(0, 1000);
 
   const handoff = {
-    handoffId: `HND-${randomUUID().slice(0, 8).toUpperCase()}`,
-    customerName: order?.customerName || "Unverified customer",
-    orderId: order?.orderId || null,
-    customerVerified: Boolean(order),
-    reason: String(reason || "Human support requested").slice(0, 300),
-    summary: String(summary || "Customer requires assistance.").slice(0, 1000),
-    status: "Awaiting human agent",
-    simulated: true,
-    createdAt: new Date().toISOString(),
+    handoffId:
+      `HND-${randomUUID()
+        .slice(0, 8)
+        .toUpperCase()}`,
+
+    customerName:
+      order?.customerName ||
+      "Unverified customer",
+
+    orderId:
+      order?.orderId ||
+      null,
+
+    customerVerified:
+      Boolean(order),
+
+    reason:
+      safeReason,
+
+    summary:
+      safeSummary,
+
+    status:
+      "Awaiting human agent",
+
+    simulated:
+      true,
+
+    createdAt:
+      new Date().toISOString(),
   };
 
   database.handoffs.push(handoff);
+
+  // A handoff must not leave an
+  // actionable cancellation pending.
+
   session.pendingCancellation = null;
 
   return {
     success: true,
+
     handedOffToHuman: true,
-    handoff: structuredClone(handoff),
+
+    handoff:
+      structuredClone(handoff),
+
     message:
       "A simulated human support handoff has been created.",
   };
@@ -490,18 +937,41 @@ export function transferToHuman({
 // ==========================================
 
 export function getSessionRecord(sessionId) {
-  const session = getSession(sessionId);
+  const session =
+    getSession(sessionId);
 
-  if (!session) return null;
+  if (!session) {
+    return null;
+  }
+
+  const pending =
+    getPendingCancellation(session);
 
   return {
-    customerVerified: Boolean(session.verifiedOrderId),
-    orderId: session.verifiedOrderId,
-    toolsUsed: [...new Set(session.toolsUsed)],
-    pendingCancellation: Boolean(
-      session.pendingCancellation &&
-      session.pendingCancellation.expiresAt > Date.now()
-    ),
+    customerVerified:
+      Boolean(
+        session.verifiedOrderId &&
+        !session.verificationBlocked
+      ),
+
+    orderId:
+      session.verificationBlocked
+        ? null
+        : session.verifiedOrderId,
+
+    toolsUsed:
+      [...new Set(session.toolsUsed)],
+
+    pendingCancellation:
+      Boolean(pending),
+
+    verificationBlocked:
+      Boolean(
+        session.verificationBlocked
+      ),
+
+    failedVerificationAttempts:
+      session.failedAttempts,
   };
 }
 
@@ -510,20 +980,46 @@ export function getSessionRecord(sessionId) {
 // ==========================================
 
 export function getDemoOrders() {
-  return structuredClone(database.orders);
+  // Retain the original demo dashboard
+  // data structure.
+  //
+  // This helper is intended for mock data,
+  // not a public production order database.
+
+  return structuredClone(
+    database.orders
+  );
 }
 
 export function getHandoffs() {
-  return structuredClone(database.handoffs);
+  return structuredClone(
+    database.handoffs
+  );
 }
 
 export function resetDemoData() {
-  database.orders = structuredClone(originalOrders);
+  database.orders =
+    structuredClone(originalOrders);
+
   database.handoffs = [];
+
   database.sessions.clear();
+
+  // Also clear conversation engine state
+  // to prevent stale verification workflows
+  // from surviving a demo reset.
+
+  if (
+    globalThis.__ariaConversations
+      instanceof Map
+  ) {
+    globalThis.__ariaConversations.clear();
+  }
 
   return {
     success: true,
-    message: "Original demo data restored.",
+
+    message:
+      "Original demo data restored.",
   };
 }

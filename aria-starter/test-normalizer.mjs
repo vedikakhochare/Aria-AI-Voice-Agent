@@ -1,122 +1,84 @@
 import assert from "node:assert/strict";
 
 import {
-  normalizeOrderId,
+  parseOrderId,
   normalizePhoneLast4,
-  normalizeCustomerMessage,
+  isYes,
+  isNo,
 } from "./lib/inputNormalizer.js";
 
-const orderHistory = [
-  {
-    role: "assistant",
-    content: "Please provide your order ID.",
-  },
-];
-
-const phoneHistory = [
-  {
-    role: "assistant",
-    content:
-      "Please provide the last four digits of your phone number.",
-  },
-];
-
-const tests = [
-  [
-    "Separated order letters",
-    normalizeOrderId("O r d 105"),
-    "ORD-105",
-  ],
-  [
-    "Missing O",
-    normalizeOrderId("RD105"),
-    "ORD-105",
-  ],
-  [
-    "Spoken dash",
-    normalizeOrderId("ORD dash 105"),
-    "ORD-105",
-  ],
-  [
-    "Spoken numbers",
-    normalizeOrderId("ORD one zero five"),
-    "ORD-105",
-  ],
-  [
-    "Separated phone digits",
-    normalizePhoneLast4("7 345"),
-    "7345",
-  ],
-  [
-    "Spoken phone digits",
-    normalizePhoneLast4(
-      "seven three four five"
-    ),
-    "7345",
-  ],
-  [
-    "Hindi digits",
-    normalizePhoneLast4("७३४५"),
-    "7345",
-  ],
-  [
-    "Ambiguous order ID",
-    normalizeOrderId(
-      "O r d one not one"
-    ),
-    null,
-  ],
-  [
-    "Order context",
-    normalizeCustomerMessage(
-      "one zero five",
-      orderHistory
-    ),
-    "ORD-105",
-  ],
-  [
-    "Phone context",
-    normalizeCustomerMessage(
-      "7 345",
-      phoneHistory
-    ),
-    "7345",
-  ],
-  [
-    "Ordinary conversation",
-    normalizeCustomerMessage(
-      "I received my order 3 days ago.",
-      []
-    ),
-    "I received my order 3 days ago.",
-  ],
-  [
-    "Invalid phone length",
-    normalizePhoneLast4("73456"),
-    null,
-  ],
+const orderTests = [
+  ["ORD-103", "ORD-103", false],
+  ["103.", "ORD-103", false],
+  ["103\\.", "ORD-103", false],
+  ["one zero three", "ORD-103", false],
+  ["O R D 103", "ORD-103", false],
+  ["0RD 01:03", "ORD-103", true],
+  ["D 01:03", "ORD-103", true],
+  ["RD 103", "ORD-103", true],
+  ["103103", "ORD-103", true],
+  ["01:03", "ORD-103", true],
+  ["१०३", "ORD-103", false],
+  ["एक शून्य तीन", "ORD-103", false],
+  ["03", null, false],
+  ["1177", null, false],
+  ["0 3 01:03", null, false],
+  ["hello", null, false],
 ];
 
 let passed = 0;
 
-for (const [name, actual, expected] of tests) {
-  try {
-    assert.equal(actual, expected);
+for (const [input, expected, ambiguous] of orderTests) {
+  const result = parseOrderId(input, true);
 
-    console.log("PASS:", name);
+  assert.equal(
+    result?.orderId || null,
+    expected,
+    `Incorrect order ID for ${input}`
+  );
 
-    passed++;
-  } catch {
-    console.error("FAIL:", name);
-    console.error("Expected:", expected);
-    console.error("Actual:", actual);
+  if (result) {
+    assert.equal(
+      result.ambiguous,
+      ambiguous,
+      `Incorrect ambiguity flag for ${input}`
+    );
   }
+
+  console.log(`PASS: ${input}`);
+
+  passed++;
 }
+
+const phoneTests = [
+  ["1177", "1177"],
+  ["1 1 7 7", "1177"],
+  ["one one seven seven", "1177"],
+  ["११७७", "1177"],
+  ["last four digits are 1177", "1177"],
+  ["177", null],
+  ["11771177", null],
+  ["hello", null],
+];
+
+for (const [input, expected] of phoneTests) {
+  assert.equal(
+    normalizePhoneLast4(input),
+    expected
+  );
+
+  console.log(`PASS: ${input}`);
+
+  passed++;
+}
+
+assert.equal(isYes("Yes, cancel it."), true);
+assert.equal(isYes("हाँ"), true);
+assert.equal(isYes("Yes, don't cancel it"), false);
+assert.equal(isNo("Don't cancel."), true);
+
+passed += 4;
 
 console.log(
-  `\n${passed}/${tests.length} tests passed.`
+  `\nAll ${passed} tests passed successfully.`
 );
-
-if (passed !== tests.length) {
-  process.exitCode = 1;
-}
