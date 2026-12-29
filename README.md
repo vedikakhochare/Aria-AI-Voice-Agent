@@ -11,6 +11,7 @@ The application combines generative AI with deterministic backend workflows to p
 ## Project Links
 
 - **GitHub:** https://github.com/vedikakhochare/Aria-AI-Voice-Agent
+- **Live application:** https://aria-ai-voice-agent-nine.vercel.app/
 ---
 
 ## Key Features
