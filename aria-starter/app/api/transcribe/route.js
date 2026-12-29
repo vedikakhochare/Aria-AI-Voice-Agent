@@ -14,7 +14,7 @@ export const runtime = "nodejs";
 // CONFIGURATION
 // ==========================================
 
-const MIN_CONFIDENCE = 0.85;
+const MIN_CONFIDENCE = 0.75;
 
 const CREDENTIAL_CONFIDENCE = 0.65;
 

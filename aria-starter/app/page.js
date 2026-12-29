@@ -23,22 +23,24 @@ import {
 
 // AUDIO CONFIGURATION
 
+// AUDIO CONFIGURATION
+
 const SILENCE_DURATION = 900;
 const CREDENTIAL_SILENCE_DURATION = 2200;
 
-const SPEECH_THRESHOLD = 0.020;
-const CREDENTIAL_SPEECH_THRESHOLD = 0.012;
+const SPEECH_THRESHOLD = 0.012;
+const CREDENTIAL_SPEECH_THRESHOLD = 0.008;
 
 const MAX_RECORDING_TIME = 25000;
 
 const INACTIVITY_TIMEOUT = 12000;
 const CREDENTIAL_INACTIVITY_TIMEOUT = 18000;
 
-const MIN_SPEECH_DURATION = 180;
-const CREDENTIAL_MIN_SPEECH_DURATION = 100;
+const MIN_SPEECH_DURATION = 100;
+const CREDENTIAL_MIN_SPEECH_DURATION = 60;
 
-const BARGE_IN_THRESHOLD = 0.065;
-const BARGE_IN_DURATION = 300;
+const BARGE_IN_THRESHOLD = 0.055;
+const BARGE_IN_DURATION = 250;
 const BARGE_IN_GRACE_PERIOD = 650;
 
 const DEBUG_AUDIO = true;
@@ -606,7 +608,7 @@ export default function Home() {
           audio: {
             echoCancellation: true,
             noiseSuppression: true,
-            autoGainControl: false,
+            autoGainControl: true,
             channelCount: 1,
           },
         });
