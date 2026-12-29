@@ -1,6 +1,6 @@
-# Aria — AI Voice Customer Support Agent
+# Aria - AI Voice Customer Support Agent
 
-An intelligent, multilingual voice-based customer support agent built for Aura Skincare as part of the Datastraw technical assessment.
+An intelligent, voice-based customer support agent built for Aura Skincare.
 
 Aria enables customers to interact naturally through voice, enquire about products, track orders, request cancellations and receive assistance without navigating traditional support menus.
 
@@ -11,8 +11,6 @@ The application combines generative AI with deterministic backend workflows to p
 ## Project Links
 
 - **GitHub:** https://github.com/vedikakhochare/Aria-AI-Voice-Agent
-- **Live Application:** Coming soon
-
 ---
 
 ## Key Features
@@ -28,7 +26,7 @@ The application combines generative AI with deterministic backend workflows to p
 - Browser-based text-to-speech.
 - Voice activity detection and background noise filtering.
 - Barge-in support during general conversation.
-- Automatic inactivity detection and graceful call termination.
+- Automatic inactivity detection and call termination.
 - Context-aware conversation memory.
 - Live conversation transcript and response latency monitoring.
 
@@ -439,7 +437,6 @@ The dashboard helps managers identify recurring customer issues, monitor operati
 
 This creates a feedback loop between automated customer support and business decision-making.
 
----
 
 ## Structured Call Records
 
