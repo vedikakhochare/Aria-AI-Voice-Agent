@@ -14,7 +14,7 @@ export const runtime = "nodejs";
 // CONFIGURATION
 // ==========================================
 
-const MIN_CONFIDENCE = 0.75;
+const MIN_CONFIDENCE = 0.85;
 
 const CREDENTIAL_CONFIDENCE = 0.65;
 
@@ -228,15 +228,7 @@ function buildDeepgramParams(context) {
   // customer's order ID or phone number.
 
   const keyterms = {
-    general: [
-      "Aura Skincare",
-      "Hydrating Sunscreen",
-      "Vitamin C Serum",
-      "Green Tea Face Wash",
-      "Night Repair Cream",
-      "Rose Toner",
-      "Skincare Gift Box",
-    ],
+    general: [],
 
     order: [
       "order ID",
